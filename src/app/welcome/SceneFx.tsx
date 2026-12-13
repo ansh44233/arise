@@ -66,7 +66,7 @@ export default function SceneFx({ scene }: { scene: number }) {
       // Scene-wide light pulses.
       const pulse = 0.5 + 0.5 * Math.sin(t * 1.4);
       const glow = (x: number, y: number, rad: number, color: string, a: number) => {
-        const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(0.01, rad));
         g.addColorStop(0, color); g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2); ctx.globalAlpha = 1;
       };

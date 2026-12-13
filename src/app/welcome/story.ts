@@ -10,38 +10,38 @@ export interface StoryScene {
 export const STORY: readonly StoryScene[] = [
   {
     id: 'signal',
-    lines: ['Long ago, the world of Veyra spoke with one voice.', 'We called it the Signal.'],
-    narration: 'Long ago, the world of Veyra spoke with one voice. We called it... the Signal.',
-    minMs: 6500,
-  },
-  {
-    id: 'silence',
-    lines: ['Then came the Silence.', 'The Signal shattered, and every voice was cut off from the rest.'],
-    narration: 'Then came the Silence. The Signal shattered... and every voice was cut off from the rest.',
-    minMs: 7000,
-  },
-  {
-    id: 'shards',
-    lines: ['Each shard fell to a different people.', 'Its power changed them. That is how the classes were born.'],
-    narration: 'Each shard fell to a different people. Its power changed them. That is how the classes were born.',
-    minMs: 7000,
-  },
-  {
-    id: 'apart',
-    lines: ['For an age, the peoples lived apart.', 'Small fires. Quiet realms. No one heard anyone else.'],
-    narration: 'For an age, the peoples lived apart. Small fires. Quiet realms. No one heard anyone else.',
-    minMs: 7000,
-  },
-  {
-    id: 'glow',
-    lines: ['But the shards still remember.', 'When voices meet, they glow again.', 'Every word spoken brings the Signal closer.'],
-    narration: 'But the shards still remember. When voices meet, they glow again. Every word spoken brings the Signal closer.',
+    lines: ['Long ago, every voice in Veyra was bound to one light.', 'They called it the Signal. Through it, no one was ever alone.'],
+    narration: 'Long ago, every voice in Veyra was bound to one light. They called it... the Signal. Through it, no one was ever alone.',
     minMs: 7500,
   },
   {
+    id: 'silence',
+    lines: ['Then something rose from beneath the world and swallowed it.', 'The Signal broke into six burning shards. We call that night the Silence.'],
+    narration: 'Then something rose from beneath the world... and swallowed it. The Signal broke into six burning shards. We call that night... the Silence.',
+    minMs: 8000,
+  },
+  {
+    id: 'shards',
+    lines: ['Each shard fell to a different people and changed them.', 'Forest and fire, stone and sea, shadow and song. The six classes were born.'],
+    narration: 'Each shard fell to a different people, and changed them. Forest and fire. Stone and sea. Shadow and song. The six classes were born.',
+    minMs: 8500,
+  },
+  {
+    id: 'apart',
+    lines: ['For a thousand years, the peoples kept to their own fires.', 'Every realm alone. Every voice unheard. And the Silence grew.'],
+    narration: 'For a thousand years, the peoples kept to their own fires. Every realm alone. Every voice unheard... and the Silence grew.',
+    minMs: 8000,
+  },
+  {
+    id: 'glow',
+    lines: ['But a shard remembers. When two voices meet, it burns brighter.', 'Every word spoken across the dark mends a piece of the Signal.'],
+    narration: 'But a shard remembers. When two voices meet, it burns brighter. Every word spoken across the dark... mends a piece of the Signal.',
+    minMs: 8000,
+  },
+  {
     id: 'calling',
-    lines: ['The realms are calling.', 'Choose who you are, and help Veyra speak again.'],
-    narration: 'The realms are calling. Choose who you are... and help Veyra speak again.',
-    minMs: 6000,
+    lines: ['You heard it too. That is why you are here.', 'Choose who you are. Raise your voice. Help Veyra speak again.'],
+    narration: 'You heard it too. That is why you are here. Choose who you are. Raise your voice... and help Veyra speak again.',
+    minMs: 7500,
   },
 ];

@@ -347,3 +347,58 @@
 @keyframes kenBurns { from { transform: var(--from, scale(1.12)); } to { transform: var(--to, scale(1)); } }
 @keyframes breatheLight { 0%, 100% { filter: brightness(1) saturate(1); } 50% { filter: brightness(1.12) saturate(1.15); } }
 @media (prefers-reduced-motion: reduce) { .sceneStill { animation: fadeIn 0.01s both; } }
+
+/* ── Depth: back layer (art) and front layer (particles) move in opposite directions ── */
+.depthBack, .depthFront {
+  position: fixed;
+  inset: -3%;
+  pointer-events: none;
+  will-change: transform;
+}
+.depthBack { z-index: 0; transform: translate3d(calc(var(--px, 0) * -18px), calc(var(--py, 0) * -12px), 0); }
+.depthFront { z-index: 1; transform: translate3d(calc(var(--px, 0) * 26px), calc(var(--py, 0) * 18px), 0); }
+.depthBack .sceneStill { position: absolute; }
+.sceneLeaving {
+  animation: fadeOut 1.6s ease both, breatheLight 5s ease-in-out infinite;
+  transform: var(--to, scale(1));
+}
+@keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+
+/* ── Cinematic frame: letterbox bars, vignette and film grain ── */
+.cinema {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 50% 45%, transparent 55%, rgba(3, 4, 14, 0.7) 100%);
+}
+.cinema::before, .cinema::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7vh;
+  background: #000;
+  animation: barsIn 1.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.cinema::before { top: 0; transform-origin: top; }
+.cinema::after { bottom: 0; transform-origin: bottom; }
+@keyframes barsIn { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.grain {
+  position: absolute;
+  inset: -50%;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grainShift 0.6s steps(4) infinite;
+  mix-blend-mode: overlay;
+}
+@keyframes grainShift {
+  0% { transform: translate(0, 0); } 25% { transform: translate(-3%, 2%); }
+  50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); } 100% { transform: translate(1%, 3%); }
+}
+@media (max-width: 700px) { .cinema::before, .cinema::after { height: 4vh; } }
+@media (prefers-reduced-motion: reduce) {
+  .depthBack, .depthFront { transform: none; }
+  .grain, .cinema::before, .cinema::after { animation: none; }
+  .sceneLeaving { display: none; }
+}

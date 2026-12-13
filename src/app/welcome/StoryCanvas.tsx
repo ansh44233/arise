@@ -67,7 +67,7 @@ export default function StoryCanvas({ scene }: Props) {
     window.addEventListener('resize', resize);
 
     const glow = (x: number, y: number, r: number, color: string, alpha: number) => {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(0.01, r));
       g.addColorStop(0, color);
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = alpha;

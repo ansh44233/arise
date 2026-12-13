@@ -32,6 +32,35 @@ export default function WelcomePage() {
   const [stillExt, setStillExt] = useState<string | null>(null);
   /** Only people replaying the story (?replay=1) may skip it. */
   const [canSkip, setCanSkip] = useState(false);
+  const rootRef = useRef<HTMLElement | null>(null);
+
+  // Depth: the picture and the particles drift against each other as the pointer moves or the phone tilts.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const target = { x: 0, y: 0 }, cur = { x: 0, y: 0 };
+    let raf = 0;
+    const onPointer = (e: PointerEvent) => {
+      target.x = (e.clientX / window.innerWidth - 0.5) * 2;
+      target.y = (e.clientY / window.innerHeight - 0.5) * 2;
+    };
+    const onTilt = (e: DeviceOrientationEvent) => {
+      if (e.gamma == null || e.beta == null) return;
+      target.x = Math.max(-1, Math.min(1, e.gamma / 25));
+      target.y = Math.max(-1, Math.min(1, (e.beta - 45) / 25));
+    };
+    const tick = () => {
+      cur.x += (target.x - cur.x) * 0.06;
+      cur.y += (target.y - cur.y) * 0.06;
+      root.style.setProperty('--px', cur.x.toFixed(4));
+      root.style.setProperty('--py', cur.y.toFixed(4));
+      raf = requestAnimationFrame(tick);
+    };
+    window.addEventListener('pointermove', onPointer);
+    window.addEventListener('deviceorientation', onTilt);
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('pointermove', onPointer); window.removeEventListener('deviceorientation', onTilt); };
+  }, []);
 
   useEffect(() => {
     const probe = async (path: string, type: string) => {
@@ -164,7 +193,7 @@ export default function WelcomePage() {
   const story = scene < STORY.length ? STORY[scene] : null;
 
   return (
-    <main className={styles.root}>
+    <main className={styles.root} ref={rootRef}>
       <StoryCanvas scene={phase === 'choose' ? 6 : phase === 'story' ? scene : 0} />
 
       {/* Optional pro animation: public/art/story/scene-<n>.mp4 replaces the drawn scene when present. */}
@@ -182,10 +211,18 @@ export default function WelcomePage() {
 
       {/* Optional pro art: public/art/story/scene-<n>.webp|png|jpg, shown with a slow camera move. */}
       {phase === 'story' && !videos && stillExt && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img key={scene} className={`${styles.sceneStill} ${styles[`move${scene % 3}`]}`} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
+        <div className={styles.depthBack} aria-hidden="true">
+          {/* The previous scene stays underneath and fades out, so scenes dissolve instead of cutting. */}
+          {scene > 0 && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={`out-${scene - 1}`} className={`${styles.sceneStill} ${styles.sceneLeaving} ${styles[`move${(scene - 1) % 3}`]}`} src={`/art/story/scene-${scene}.${stillExt}`} alt="" />
+          )}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img key={scene} className={`${styles.sceneStill} ${styles[`move${scene % 3}`]}`} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
+        </div>
       )}
-      {phase === 'story' && (videos || stillExt) && <SceneFx scene={scene} />}
+      {phase === 'story' && (videos || stillExt) && <div className={styles.depthFront}><SceneFx scene={scene} /></div>}
+      {phase === 'story' && <div className={styles.cinema} aria-hidden="true"><span className={styles.grain} /></div>}
 
       {phase === 'story' && scene === 2 && !stillExt && !videos && (
         <div className={styles.cast} aria-hidden="true">
