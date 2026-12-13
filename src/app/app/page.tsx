@@ -14,6 +14,8 @@ import styles from './app.module.css';
 import ClassTag, { classNameColor } from '@/components/world/ClassTag';
 import MessageContent from '@/components/chat/MessageContent';
 import { mentionsUser } from '@/lib/markdown';
+import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
+import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
 
 /* ─── Types ─────────────────────────────────────────────── */
 interface User {
@@ -432,6 +434,17 @@ export default function AppPage() {
   const [activeStreams, setActiveStreams] = useState<Map<string, { socketId: string; userId: string; username: string; stream: MediaStream }>>(new Map());
   const [watchingStreamSocketId, setWatchingStreamSocketId] = useState<string | null>(null);
 
+  // LiveKit (SFU) voice: used when the server has LIVEKIT_* set, otherwise the peer-to-peer mesh below is used.
+  const [voiceProvider, setVoiceProvider] = useState<'mesh' | 'livekit'>('mesh');
+  const voiceProviderUrlRef = useRef('');
+  const lkLeaveHandlerRef = useRef<() => void>(() => {});
+  const lk = useLiveKitVoice({
+    onLocalState: (st) => { setIsMuted(!st.micOn); setIsDeafened(st.deafened); setIsScreenSharing(st.screenOn); setIsCamOn(st.cameraOn); },
+    onDisconnected: () => lkLeaveHandlerRef.current(),
+  });
+  const lkActive = voiceProvider === 'livekit' && lk.status !== 'idle';
+  const lkSpeaking = new Set(lk.participants.filter(p => p.isSpeaking && !p.micMuted).map(p => p.identity));
+
   // WebRTC refs
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenshareStreamRef = useRef<MediaStream | null>(null);
@@ -604,6 +617,16 @@ export default function AppPage() {
       })
       .catch(() => {});
 
+
+    fetch('/api/voice/config')
+      .then(r => r.json())
+      .then(data => {
+        if (data?.provider === 'livekit' && typeof data.url === 'string') {
+          voiceProviderUrlRef.current = data.url;
+          setVoiceProvider('livekit');
+        }
+      })
+      .catch(() => {});
 
     // Fetch dynamic WebRTC ICE/TURN credentials
     fetch('/api/webrtc/ice')
@@ -1034,6 +1057,31 @@ export default function AppPage() {
       return;
     }
     if (activeVoiceChannelId) await leaveVoiceChannel();
+    if (voiceProvider === 'livekit') {
+      try {
+        const res = await fetch(`/api/voice/token?channelId=${encodeURIComponent(channel.id)}`, { headers: { Authorization: `Bearer ${token}` } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(data.error || 'Could not get a voice pass');
+        await lk.join({ url: data.url || voiceProviderUrlRef.current, token: data.token, channelId: channel.id, inputDeviceId: selectedInputDevice || undefined });
+        setActiveVoiceChannelId(channel.id);
+        setActiveChannel(channel);
+        setIsHome(false);
+        socket.emit('voice-join', {
+          channelId: channel.id,
+          channelName: channel.name,
+          serverName: activeServer?.name || 'Arise Main',
+          userId: user.id,
+          username: user.username,
+          avatarUrl: user.avatarUrl,
+          sfu: true,
+        });
+      } catch (err: unknown) {
+        const error = err as Error;
+        if (error?.name === 'NotAllowedError') alert('🎤 Microphone access denied! Please allow microphone in your browser settings and try again.');
+        else alert('Could not join voice: ' + (error?.message || 'unknown error'));
+      }
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -1084,6 +1132,15 @@ export default function AppPage() {
       channelName: channels.find(c => c.id === activeVoiceChannelId)?.name,
       serverName: activeServer?.name || 'Arise Main',
     });
+    if (voiceProvider === 'livekit') {
+      await lk.leave();
+      setActiveVoiceChannelId(null);
+      setIsMuted(false);
+      setIsDeafened(false);
+      setIsScreenSharing(false);
+      setIsCamOn(false);
+      return;
+    }
 
     // Stop local stream
     localStreamRef.current?.getTracks().forEach(t => t.stop());
@@ -1113,7 +1170,10 @@ export default function AppPage() {
     setIsCamOn(false);
   };
 
+  lkLeaveHandlerRef.current = () => { void leaveVoiceChannel(); };
+
   const toggleMic = () => {
+    if (lkActive) { lk.toggleMic().catch(err => showChatError('Microphone: ' + (err as Error).message)); return; }
     const newMuted = !isMuted;
     setIsMuted(newMuted);
 
@@ -1142,6 +1202,7 @@ export default function AppPage() {
   };
 
   const toggleDeafen = () => {
+    if (lkActive) { lk.toggleDeafen().catch(() => {}); return; }
     const newDeafened = !isDeafened;
     setIsDeafened(newDeafened);
     const newMuted = newDeafened ? true : isMuted;
@@ -1179,6 +1240,15 @@ export default function AppPage() {
   };
 
   const toggleScreenShare = async () => {
+    if (lkActive) {
+      try {
+        if (lk.local.screenOn) await lk.stopScreenShare();
+        else await lk.startScreenShare('1080p60');
+      } catch (err) {
+        if ((err as Error)?.name !== 'NotAllowedError') showChatError('Go Live: ' + (err as Error).message);
+      }
+      return;
+    }
     if (isScreenSharing) {
       if (screenshareStreamRef.current) {
         screenshareStreamRef.current.getTracks().forEach(t => t.stop());
@@ -2232,7 +2302,7 @@ export default function AppPage() {
                 {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
                 <span>{isMuted ? 'Unmuted' : 'Mute'}</span>
               </button>
-              <button className={`${styles.voiceCtrlBtn} ${isDeafened ? styles.voiceCtrlBtnRed : ''}`} onClick={() => setIsDeafened(!isDeafened)} title={isDeafened ? 'Undeafen' : 'Deafen'}>
+              <button className={`${styles.voiceCtrlBtn} ${isDeafened ? styles.voiceCtrlBtnRed : ''}`} onClick={toggleDeafen} title={isDeafened ? 'Undeafen' : 'Deafen'}>
                 <Headphones size={20} />
                 <span>Deafen</span>
               </button>
@@ -2478,8 +2548,8 @@ export default function AppPage() {
                           const isSelf = v.userId === user.id;
                           const muted = isSelf ? isMuted : false;
                           const deaf = isSelf ? isDeafened : false;
-                          const speaking = speakingUsers.has(v.socketId || '') || (isSelf && speakingUsers.has('local'));
-                          const isSharingThisUser = (isSelf && isScreenSharing) || (v.socketId && activeStreams.has(v.socketId));
+                          const speaking = speakingUsers.has(v.socketId || '') || (isSelf && speakingUsers.has('local')) || lkSpeaking.has(v.userId);
+                          const isSharingThisUser = (isSelf && isScreenSharing) || (v.socketId && activeStreams.has(v.socketId)) || lk.participants.some(p => p.identity === v.userId && p.screenTrack);
                           return (
                             <div key={v.userId} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.03)' }}>
                               <div style={{
@@ -2571,7 +2641,7 @@ export default function AppPage() {
             <button className={styles.userPanelBtn} onClick={toggleMic} title={isMuted ? 'Unmute' : 'Mute'}>
               {isMuted ? <MicOff size={16} style={{ color: '#ed4245' }} /> : <Mic size={16} />}
             </button>
-            <button className={styles.userPanelBtn} onClick={() => setIsDeafened(!isDeafened)} title={isDeafened ? 'Undeafen' : 'Deafen'}>
+            <button className={styles.userPanelBtn} onClick={toggleDeafen} title={isDeafened ? 'Undeafen' : 'Deafen'}>
               <Headphones size={16} style={isDeafened ? { color: '#ed4245' } : {}} />
             </button>
             <button className={styles.userPanelBtn} onClick={() => setShowSettings(true)} title="Settings"><Settings size={16} /></button>
@@ -2746,7 +2816,11 @@ export default function AppPage() {
                       {renderMessageInput(false)}
                     </>
                   ) : (
-                    <VoiceChannelView channel={activeChannel} />
+                    lkActive && lk.channelId === activeChannel.id ? (
+                      <LiveVoiceRoom voice={lk} channelName={activeChannel.name} onLeave={() => { void leaveVoiceChannel(); }} onError={showChatError} />
+                    ) : (
+                      <VoiceChannelView channel={activeChannel} />
+                    )
                   )}
                 </div>
                 {/* Members sidebar */}

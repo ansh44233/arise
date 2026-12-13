@@ -1,0 +1,202 @@
+.room {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 20px 20px;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 0%, rgba(120, 100, 255, 0.12), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(255, 120, 200, 0.08), transparent 70%),
+    var(--bg-primary, #111218);
+  color: #e9e9f4;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  margin-bottom: 18px;
+}
+.channelName { font-weight: 700; font-size: 1rem; }
+.livePill {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3ddc97, #2bb6ff);
+  color: #07121a;
+}
+.count { color: rgba(233, 233, 244, 0.6); font-size: 0.8rem; margin-left: auto; }
+.signal { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: #3ddc97; text-transform: capitalize; }
+
+.stage {
+  position: relative;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto 16px;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(140, 120, 255, 0.25), 0 0 40px rgba(140, 120, 255, 0.25);
+}
+.stage:fullscreen { border-radius: 0; max-width: none; }
+.video { width: 100%; height: 100%; display: block; background: #000; }
+.stageTag {
+  position: absolute; top: 12px; left: 12px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px);
+  font-size: 0.85rem; font-weight: 600;
+}
+.stageActions { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
+.stageActions button {
+  display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
+}
+.stageActions button:hover { background: rgba(255, 255, 255, 0.15); }
+.liveBadge {
+  background: #ff3b5c; color: #fff; font-size: 0.65rem; font-weight: 900;
+  padding: 2px 6px; border-radius: 4px; letter-spacing: 0.06em;
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+@keyframes livePulse { 50% { box-shadow: 0 0 12px rgba(255, 59, 92, 0.9); } }
+
+.streamRow { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-bottom: 16px; }
+.streamCard {
+  position: relative; width: 220px; aspect-ratio: 16 / 9; padding: 0;
+  border-radius: 12px; overflow: hidden; cursor: pointer; background: #000;
+  border: 2px solid rgba(255, 59, 92, 0.5);
+}
+.streamCardOn { border-color: #ff3b5c; box-shadow: 0 0 20px rgba(255, 59, 92, 0.5); }
+.streamCardTag {
+  position: absolute; left: 8px; bottom: 8px; display: flex; gap: 6px; align-items: center;
+  font-size: 0.75rem; color: #fff; background: rgba(0, 0, 0, 0.6); padding: 3px 8px; border-radius: 6px;
+}
+.watch {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-weight: 800; color: #fff; background: rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.15s;
+}
+.streamCard:hover .watch { opacity: 1; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 260px));
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.tile {
+  --cls: #8b9cff;
+  --clsGlow: rgba(139, 156, 255, 0.5);
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--cls) 22%, transparent), transparent 65%),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.speaking {
+  border-color: var(--cls);
+  box-shadow: 0 0 0 2px var(--cls), 0 0 28px var(--clsGlow);
+}
+.tileVideo { position: absolute; inset: 0; padding: 0; border: 0; background: #000; cursor: zoom-in; }
+.avatarWrap { position: relative; width: 84px; height: 84px; }
+.aura {
+  position: absolute; inset: -14px; border-radius: 50%;
+  background: radial-gradient(circle, var(--clsGlow), transparent 70%);
+  opacity: 0.35; transition: opacity 0.2s, transform 0.2s;
+}
+.speaking .aura { opacity: 1; animation: auraPulse 0.9s ease-in-out infinite; }
+@keyframes auraPulse { 50% { transform: scale(1.12); } }
+.avatar {
+  position: relative; width: 84px; height: 84px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 2rem; font-weight: 800; color: #fff;
+  background: linear-gradient(135deg, var(--cls), #2a2440);
+  background-size: cover; background-position: center;
+  border: 3px solid color-mix(in srgb, var(--cls) 70%, #000);
+}
+.nameRow {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 0.8rem; padding: 4px 8px; border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(6px);
+}
+.name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cls { color: var(--cls); font-size: 0.7rem; font-weight: 700; }
+.mutedIcon { color: #ff5c7a; flex: none; }
+.liveIcon { color: #ff3b5c; flex: none; }
+.bars { margin-left: auto; display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; }
+.bars i { width: 3px; background: rgba(255, 255, 255, 0.25); border-radius: 1px; }
+.bars i:nth-child(1) { height: 4px; }
+.bars i:nth-child(2) { height: 7px; }
+.bars i:nth-child(3) { height: 10px; }
+.bars i.barOn { background: #3ddc97; }
+.volume {
+  position: absolute; top: 10px; left: 10px; right: 10px;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 10px; border-radius: 10px; font-size: 0.75rem;
+  background: rgba(10, 10, 20, 0.85); border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.volume input { width: 100%; accent-color: var(--cls); }
+.alone { text-align: center; color: rgba(233, 233, 244, 0.55); font-size: 0.85rem; margin: 16px 0 0; }
+.hint { text-align: center; color: rgba(233, 233, 244, 0.35); font-size: 0.72rem; margin: 6px 0 20px; }
+
+.controls {
+  position: sticky; bottom: 0; z-index: 3;
+  margin: auto auto 0; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+  padding: 10px 14px; border-radius: 18px;
+  background: rgba(16, 16, 28, 0.85); backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.controls button {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  min-width: 72px; padding: 8px 10px; border-radius: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.06); color: #e9e9f4; border: 1px solid transparent;
+  font-size: 0.7rem; font-weight: 600;
+}
+.controls button:hover { background: rgba(255, 255, 255, 0.12); }
+.controls .ctrlRed { background: rgba(255, 92, 122, 0.18); color: #ff8aa0; border-color: rgba(255, 92, 122, 0.35); }
+.controls .ctrlOn { background: rgba(61, 220, 151, 0.18); color: #6cf0b5; border-color: rgba(61, 220, 151, 0.35); }
+.controls .ctrlGoLive { background: linear-gradient(135deg, #7a5cff, #c04cff); color: #fff; }
+.controls .ctrlLive { background: #ff3b5c; color: #fff; }
+.controls .ctrlLeave { background: #e0334f; color: #fff; }
+.goLiveWrap { position: relative; }
+.goLiveMenu {
+  position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+  width: 230px; padding: 12px; border-radius: 14px; z-index: 5;
+  background: #171726; border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.goLiveTitle { font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(233, 233, 244, 0.6); }
+.goLiveOption { display: flex; gap: 8px; align-items: center; font-size: 0.85rem; cursor: pointer; }
+.goLiveMenu .goLiveStart {
+  flex-direction: row; justify-content: center; min-width: 0; margin-top: 4px;
+  background: linear-gradient(135deg, #7a5cff, #c04cff); color: #fff; font-size: 0.8rem;
+}
+
+@media (max-width: 640px) {
+  .room { padding: 0 10px 10px; }
+  .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .controls button { min-width: 56px; }
+}

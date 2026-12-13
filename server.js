@@ -106,7 +106,7 @@ app.prepare().then(() => {
     });
 
     // ── VOICE CHANNEL (multi-user WebRTC mesh) ────────
-    socket.on('voice-join', ({ channelId, channelName, serverName, userId, username, avatarUrl }) => {
+    socket.on('voice-join', ({ channelId, channelName, serverName, userId, username, avatarUrl, sfu }) => {
       if (!userId) return;
       const key = (serverName && channelName) ? `${serverName.toLowerCase()}:${channelName.toLowerCase()}` : channelId;
       if (!key) return;
@@ -132,9 +132,9 @@ app.prepare().then(() => {
       channelMap.set(socket.id, { socketId: socket.id, userId, username, avatarUrl, channelId: key });
       socket.join(`voice:${key}`);
 
-      // Tell existing peers about new joiner and vice-versa
+      // Tell existing peers about new joiner and vice-versa (mesh only; LiveKit (sfu) clients only need presence)
       channelMap.forEach((peer) => {
-        if (peer.socketId !== socket.id) {
+        if (!sfu && peer.socketId !== socket.id) {
           const peerSock = io.sockets.sockets.get(peer.socketId);
           if (peerSock) {
             peerSock.emit('voice-new-peer', {
