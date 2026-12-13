@@ -1,5 +1,6 @@
 "use client";
 
+import { finishOnboarding } from '@/lib/pendingClass';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
@@ -30,7 +31,7 @@ export default function LoginPage() {
 
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
-      router.push(data.user.className ? '/app' : '/welcome');
+      router.push(await finishOnboarding(data.token, data.user.className));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {

@@ -219,6 +219,8 @@
 .detailPower { margin: 0 0 6px; font-size: 15px; }
 .detailSuits { margin: 0 0 20px; font-size: 13px; opacity: 0.6; }
 .detailHint { opacity: 0.5; }
+.signIn { margin-top: 18px; font-size: 13px; opacity: 0.65; }
+.signIn a { color: #cfe0ff; }
 .error { color: #ff8a8a; font-size: 14px; }
 .detail .primary { animation: none; }
 

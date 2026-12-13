@@ -10,6 +10,8 @@ import { STORY } from './story';
 import { Narrator } from './narrator';
 import { Ambience } from './ambience';
 import styles from './welcome.module.css';
+import Link from 'next/link';
+import { setPendingClass } from '@/lib/pendingClass';
 
 type Phase = 'loading' | 'gate' | 'story' | 'choose';
 
@@ -28,11 +30,11 @@ export default function WelcomePage() {
   // Auth + "already chose a class" check. ?replay=1 lets people watch the story again.
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (!token) { router.replace('/login'); return; }
+    if (!token) { queueMicrotask(() => setPhase('gate')); return; } // new visitors watch the story first, then sign up
     const replay = new URLSearchParams(window.location.search).has('replay');
     fetch('/api/onboarding', { headers: { Authorization: `Bearer ${token}` } })
       .then(async r => {
-        if (r.status === 401) { router.replace('/login'); return; }
+        if (r.status === 401) { localStorage.removeItem('token'); setPhase('gate'); return; }
         const data = await r.json();
         if (data.onboarded && !replay) { router.replace('/app'); return; }
         setPhase('gate');
@@ -98,7 +100,14 @@ export default function WelcomePage() {
   const confirm = async () => {
     if (!picked) return;
     const token = localStorage.getItem('token');
-    if (!token) { router.replace('/login'); return; }
+    if (!token) {
+      // No account yet: remember the class and sign up; it is saved right after.
+      setPendingClass(picked.id);
+      narrator.current?.stop();
+      ambience.current?.setMuted(true);
+      router.push('/register');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -203,6 +212,9 @@ export default function WelcomePage() {
             ) : (
               <p className={styles.detailHint}>Pick a class to see its power.</p>
             )}
+            <p className={styles.signIn}>
+              Already have an account? <Link href="/login" onClick={() => picked && setPendingClass(picked.id)}>Sign in</Link>
+            </p>
           </div>
         </div>
       )}

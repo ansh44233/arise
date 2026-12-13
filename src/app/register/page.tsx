@@ -1,5 +1,6 @@
 "use client";
 
+import { finishOnboarding } from '@/lib/pendingClass';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useRouter } from 'next/navigation';
@@ -197,7 +198,8 @@ export default function RegisterPage() {
       localStorage.setItem('user', JSON.stringify(data.user));
 
       // Brief success animation then redirect
-      setTimeout(() => router.push('/welcome'), 1200);
+      const next = await finishOnboarding(data.token);
+      setTimeout(() => router.push(next), 1200);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Registration failed');
       setOtpSuccess(false);

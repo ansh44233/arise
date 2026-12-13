@@ -24,7 +24,7 @@ export default function Home() {
           <div className={styles.navLinks}>
             <Link href="/download">Download</Link>
             <Link href="/app">Open App</Link>
-            <Link href="/register" className="btn-primary" style={{ padding: '8px 20px', fontSize: '0.9rem' }}>
+            <Link href="/welcome" className="btn-primary" style={{ padding: '8px 20px', fontSize: '0.9rem' }}>
               Sign Up
             </Link>
           </div>

@@ -562,7 +562,7 @@ export default function AppPage() {
   useEffect(() => {
     const t = localStorage.getItem('token');
     const u = localStorage.getItem('user');
-    if (!t || !u) { router.push('/login'); return; }
+    if (!t || !u) { router.push('/welcome'); return; }
     setToken(t);
     const pu = JSON.parse(u);
     setUser(pu);
