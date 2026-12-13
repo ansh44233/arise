@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getUserFromRequest, getAuthenticatedUser } from '@/lib/auth';
+import { messageUserSelect } from '@/lib/publicUser';
+import { messageXp } from '@/lib/progression';
 
 export async function GET(
   req: Request,
@@ -11,7 +13,7 @@ export async function GET(
     const messages = await prisma.message.findMany({
       where: { channelId },
       include: {
-        user: { select: { id: true, username: true, avatarUrl: true } },
+        user: { select: messageUserSelect },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -48,9 +50,24 @@ export async function POST(
         channelId,
       },
       include: {
-        user: { select: { id: true, username: true, avatarUrl: true } },
+        user: { select: messageUserSelect },
       },
     });
+
+    // Award chat XP. Failure here must never block the message itself.
+    try {
+      const xp = messageXp(content || '', { xpToday: auth.user.xpToday, xpDay: auth.user.xpDay, lastXpAt: auth.user.lastXpAt }, new Date());
+      if (xp.gain > 0) {
+        const updated = await prisma.user.update({
+          where: { id: auth.userId },
+          data: { xp: { increment: xp.gain }, xpToday: xp.xpToday, xpDay: xp.xpDay, lastXpAt: xp.lastXpAt },
+          select: { xp: true },
+        });
+        message.user.xp = updated.xp;
+      }
+    } catch (e) {
+      console.error('XP award skipped:', e);
+    }
 
     return NextResponse.json(message);
   } catch (error) {

@@ -197,7 +197,7 @@ export default function RegisterPage() {
       localStorage.setItem('user', JSON.stringify(data.user));
 
       // Brief success animation then redirect
-      setTimeout(() => router.push('/app'), 1200);
+      setTimeout(() => router.push('/welcome'), 1200);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Registration failed');
       setOtpSuccess(false);

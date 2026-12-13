@@ -24,7 +24,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       token,
-      user: { id: user.id, email: user.email, username: user.username, avatarUrl: user.avatarUrl, bannerUrl: user.bannerUrl, about: user.about },
+      user: { id: user.id, email: user.email, username: user.username, avatarUrl: user.avatarUrl, bannerUrl: user.bannerUrl, about: user.about, className: user.className, xp: user.xp },
     });
   } catch (error) {
     console.error('Login error:', error);

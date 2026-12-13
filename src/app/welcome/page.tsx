@@ -1,0 +1,211 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { ChevronRight, SkipForward, Volume2, VolumeX } from 'lucide-react';
+import { CLASSES, type WorldClass } from '@/lib/classes';
+import ClassEmblem from '@/components/world/ClassEmblem';
+import StoryCanvas from './StoryCanvas';
+import { STORY } from './story';
+import { Narrator } from './narrator';
+import { Ambience } from './ambience';
+import styles from './welcome.module.css';
+
+type Phase = 'loading' | 'gate' | 'story' | 'choose';
+
+export default function WelcomePage() {
+  const router = useRouter();
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [scene, setScene] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [picked, setPicked] = useState<WorldClass | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const narrator = useRef<Narrator | null>(null);
+  const ambience = useRef<Ambience | null>(null);
+  const runId = useRef(0);
+
+  // Auth + "already chose a class" check. ?replay=1 lets people watch the story again.
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { router.replace('/login'); return; }
+    const replay = new URLSearchParams(window.location.search).has('replay');
+    fetch('/api/onboarding', { headers: { Authorization: `Bearer ${token}` } })
+      .then(async r => {
+        if (r.status === 401) { router.replace('/login'); return; }
+        const data = await r.json();
+        if (data.onboarded && !replay) { router.replace('/app'); return; }
+        setPhase('gate');
+      })
+      .catch(() => setPhase('gate'));
+  }, [router]);
+
+  useEffect(() => () => {
+    runId.current++;
+    narrator.current?.stop();
+    ambience.current?.stop();
+  }, []);
+
+  const goChoose = useCallback(() => {
+    runId.current++;
+    narrator.current?.stop();
+    setScene(STORY.length);
+    setPhase('choose');
+  }, []);
+
+  /** Plays scenes from `from` to the end: text + narration, moving on when both the voice and the minimum time are done. */
+  const runStory = useCallback(async (from: number) => {
+    const id = ++runId.current;
+    for (let i = from; i < STORY.length; i++) {
+      setScene(i);
+      if (i === 1) ambience.current?.shatter();
+      const s = STORY[i];
+      const minWait = new Promise(r => setTimeout(r, s.minMs));
+      await new Promise(r => setTimeout(r, 700)); // let the picture land before the voice starts
+      if (id !== runId.current) return;
+      await Promise.all([narrator.current?.speak(s.narration, i), minWait]);
+      await new Promise(r => setTimeout(r, 900));
+      if (id !== runId.current) return;
+    }
+    goChoose();
+  }, [goChoose]);
+
+  const begin = async () => {
+    const n = new Narrator();
+    narrator.current = n;
+    const a = new Ambience();
+    ambience.current = a;
+    a.start(); // must start inside the click for browsers to allow sound
+    setPhase('story');
+    await n.init();
+    runStory(0);
+  };
+
+  const toggleMute = () => {
+    const m = !muted;
+    setMuted(m);
+    narrator.current?.setMuted(m);
+    ambience.current?.setMuted(m);
+  };
+
+  const pick = (c: WorldClass) => {
+    setPicked(c);
+    setError('');
+    ambience.current?.chime(660 + CLASSES.indexOf(c) * 55);
+    narrator.current?.speak(c.voiceLine);
+  };
+
+  const confirm = async () => {
+    if (!picked) return;
+    const token = localStorage.getItem('token');
+    if (!token) { router.replace('/login'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ className: picked.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save your class');
+      const stored = localStorage.getItem('user');
+      if (stored) {
+        const u = JSON.parse(stored);
+        localStorage.setItem('user', JSON.stringify({ ...u, className: data.className, xp: data.xp }));
+      }
+      narrator.current?.stop();
+      ambience.current?.setMuted(true);
+      setTimeout(() => router.push('/app'), 600);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save your class');
+      setSaving(false);
+    }
+  };
+
+  const story = scene < STORY.length ? STORY[scene] : null;
+
+  return (
+    <main className={styles.root}>
+      <StoryCanvas scene={phase === 'choose' ? 6 : phase === 'story' ? scene : 0} />
+
+      {phase === 'loading' && <div className={styles.center}><div className={styles.spinner} /></div>}
+
+      {phase === 'gate' && (
+        <div className={styles.center}>
+          <h1 className={styles.gateTitle}>Veyra</h1>
+          <p className={styles.gateSub}>Sound on for the full story</p>
+          <button className={styles.primary} onClick={begin} autoFocus>
+            Enter <ChevronRight size={18} />
+          </button>
+          <button className={styles.textButton} onClick={goChoose}>Skip to choosing a class</button>
+        </div>
+      )}
+
+      {phase !== 'loading' && phase !== 'gate' && (
+        <div className={styles.controls}>
+          <button className={styles.iconButton} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+            {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+          </button>
+          {phase === 'story' && (
+            <button className={styles.skip} onClick={goChoose}>
+              Skip <SkipForward size={15} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {phase === 'story' && story && (
+        <div className={styles.storyText} key={story.id} onClick={() => runStory(scene + 1)}>
+          {story.lines.map((line, i) => (
+            <p key={i} className={styles.line} style={{ animationDelay: `${0.5 + i * 1.6}s` }}>{line}</p>
+          ))}
+          <div className={styles.progress}>
+            {STORY.map((s, i) => <span key={s.id} className={i <= scene ? styles.dotOn : styles.dot} />)}
+          </div>
+        </div>
+      )}
+
+      {phase === 'choose' && (
+        <div className={styles.choose}>
+          <h2 className={styles.chooseTitle}>Choose who you are</h2>
+          <p className={styles.chooseSub}>Your class shows on your name and gives you a power. You can change it after 30 days.</p>
+          <div className={styles.grid}>
+            {CLASSES.map((c, i) => (
+              <button
+                key={c.id}
+                className={`${styles.card} ${picked?.id === c.id ? styles.cardPicked : ''}`}
+                style={{ background: c.gradient, ['--glow' as string]: c.glow, ['--accent' as string]: c.color, animationDelay: `${i * 0.08}s` }}
+                onClick={() => pick(c)}
+                aria-pressed={picked?.id === c.id}
+              >
+                <span className={styles.emblem}><ClassEmblem id={c.id} size={34} color={c.color} /></span>
+                <span className={styles.cardName}>{c.name}</span>
+                <span className={styles.cardTag}>{c.tagline}</span>
+                <span className={styles.cardShard}>{c.shard}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className={styles.detail} aria-live="polite">
+            {picked ? (
+              <>
+                <p className={styles.detailDesc}>{picked.description}</p>
+                <p className={styles.detailPower}>
+                  <strong style={{ color: picked.color }}>{picked.power.name}:</strong> {picked.power.description}
+                </p>
+                <p className={styles.detailSuits}>Best for: {picked.suits}</p>
+                {error && <p className={styles.error}>{error}</p>}
+                <button className={styles.primary} style={{ background: picked.color }} onClick={confirm} disabled={saving}>
+                  {saving ? 'Joining…' : `Become ${/^[AEIOU]/.test(picked.name) ? 'an' : 'a'} ${picked.name}`}
+                </button>
+              </>
+            ) : (
+              <p className={styles.detailHint}>Pick a class to see its power.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

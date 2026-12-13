@@ -60,6 +60,8 @@ const userSelect = {
   customStatus: true,
   pronouns: true,
   accentColor: true,
+  className: true,
+  xp: true,
   createdAt: true,
 };
 

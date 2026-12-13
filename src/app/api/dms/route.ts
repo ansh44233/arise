@@ -13,6 +13,8 @@ const userSelect = {
   customStatus: true,
   pronouns: true,
   accentColor: true,
+  className: true,
+  xp: true,
 };
 
 // GET /api/dms?targetUserId=xxx - Get or create conversation & messages

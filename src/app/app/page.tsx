@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import styles from './app.module.css';
+import ClassTag, { classNameColor } from '@/components/world/ClassTag';
 
 /* ─── Types ─────────────────────────────────────────────── */
 interface User {
@@ -24,11 +25,13 @@ interface User {
   customStatus?: string | null;
   pronouns?: string | null;
   accentColor?: string | null;
+  className?: string | null;
+  xp?: number | null;
 }
 interface Friendship { id: string; senderId: string; receiverId: string; status: string; sender: User; receiver: User; }
 interface Server { id: string; name: string; ownerId?: string; channels: Channel[]; inviteCode?: string; }
 interface Channel { id: string; name: string; type: string; }
-interface Message { id: string; content: string; fileUrl?: string; createdAt: string; user: { id: string; username: string; avatarUrl?: string }; }
+interface Message { id: string; content: string; fileUrl?: string; createdAt: string; user: { id: string; username: string; avatarUrl?: string; className?: string | null; xp?: number | null }; }
 interface DirectMessage { id: string; content: string; senderId: string; createdAt: string; sender: User; }
 interface OnlineUser { userId: string; username: string; }
 interface RemoteVoicePeer { socketId: string; userId: string; username: string; avatarUrl?: string; stream?: MediaStream; }
@@ -570,6 +573,21 @@ export default function AppPage() {
     setEditCustomStatus(pu.customStatus || '');
     setEditPronouns(pu.pronouns || '');
     setEditAccentColor(pu.accentColor || '#6366f1');
+
+    // New accounts go through the story and class choice first; also refreshes class + XP.
+    fetch('/api/onboarding', { headers: { Authorization: `Bearer ${t}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!data) return;
+        if (!data.onboarded) { router.replace('/welcome'); return; }
+        setUser(prev => {
+          if (!prev) return prev;
+          const next = { ...prev, className: data.className, xp: data.xp };
+          localStorage.setItem('user', JSON.stringify(next));
+          return next;
+        });
+      })
+      .catch(() => {});
 
 
     // Fetch dynamic WebRTC ICE/TURN credentials
@@ -1840,10 +1858,12 @@ export default function AppPage() {
             <div className={styles.messageHeader}>
               <span
                 className={`${styles.messageAuthor} ${isOwn ? styles.messageAuthorSelf : ''}`}
+                style={classNameColor(msgUser.className) ? { color: classNameColor(msgUser.className) } : undefined}
                 onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '' })}
               >
                 {msgUser.username}
               </span>
+              <ClassTag className={msgUser.className} xp={msgUser.xp} />
               <span className={styles.messageTimestamp}>{fmtDate(msg.createdAt)} at {fmt(msg.createdAt)}</span>
             </div>
           )}
@@ -2373,7 +2393,7 @@ export default function AppPage() {
             <div className={styles.statusDot} />
           </div>
           <div className={styles.userPanelInfo} onClick={() => setSelectedUserForProfile(user)}>
-            <div className={styles.userPanelName}>{user.username}</div>
+            <div className={styles.userPanelName} style={classNameColor(user.className) ? { color: classNameColor(user.className) } : undefined}>{user.username}</div>
             <div className={styles.userPanelStatus}>{activeVoiceChannelId ? '🎤 In Voice' : 'Online'}</div>
           </div>
           <div className={styles.userPanelActions}>
@@ -2536,7 +2556,7 @@ export default function AppPage() {
                           {!m.avatarUrl && m.username.charAt(0).toUpperCase()}
                           <div className={`${styles.memberStatus} ${styles.memberOnline}`} />
                         </div>
-                        <div className={styles.memberInfo}><div className={styles.memberName}>{m.username}</div></div>
+                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
                       </div>
                     ))}
                     <div className={styles.memberCategory} style={{ marginTop: 12 }}>Offline — {serverMembers.filter(m => !isUserOnline(m.id)).length}</div>
@@ -2546,7 +2566,7 @@ export default function AppPage() {
                           {!m.avatarUrl && m.username.charAt(0).toUpperCase()}
                           <div className={`${styles.memberStatus} ${styles.memberOffline}`} />
                         </div>
-                        <div className={styles.memberInfo}><div className={styles.memberName}>{m.username}</div></div>
+                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
                       </div>
                     ))}
                   </div>
@@ -3180,7 +3200,8 @@ export default function AppPage() {
               {/* Profile Details Body */}
               <div className={styles.profileBody}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className={styles.profileName}>{selectedUserForProfile.username}</span>
+                  <span className={styles.profileName} style={classNameColor(selectedUserForProfile.className) ? { color: classNameColor(selectedUserForProfile.className) } : undefined}>{selectedUserForProfile.username}</span>
+                  <ClassTag className={selectedUserForProfile.className} xp={selectedUserForProfile.xp} />
                   {selectedUserForProfile.pronouns && <span className={styles.profilePronouns}>{selectedUserForProfile.pronouns}</span>}
                 </div>
                 

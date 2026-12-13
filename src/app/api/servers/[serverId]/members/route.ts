@@ -13,6 +13,8 @@ const userSelect = {
   customStatus: true,
   pronouns: true,
   accentColor: true,
+  className: true,
+  xp: true,
 };
 
 export async function GET(
