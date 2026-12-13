@@ -3263,7 +3263,7 @@ export default function AppPage() {
           ]}
         >
               {settingsTab === 'account' && (
-                <AccountPanel user={user} onEditProfile={() => setSettingsTab('profile')} />
+                <AccountPanel user={user} token={token} onToken={t => { setToken(t); localStorage.setItem('token', t); }} onEditProfile={() => setSettingsTab('profile')} />
               )}
 
               {settingsTab === 'profile' && (

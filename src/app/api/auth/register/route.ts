@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { hashPassword, signToken } from '@/lib/auth';
+import { cleanUsername, findUserByEmail, passwordProblem, sessionUser, usernameTaken } from '@/lib/accountRules';
+import { issueCode, normalizeEmail, sendCooldown } from '@/lib/emailCodes';
+import { codeEmail, mailEnabled, sendMail } from '@/lib/mailer';
 
 // Palette of accent colors for auto-avatars (Discord-style)
 const AVATAR_COLORS = [
@@ -16,7 +19,7 @@ const AVATAR_COLORS = [
   '9C27B0', // Purple
 ];
 
-function getDefaultAvatar(username: string): string {
+export function getDefaultAvatar(username: string): string {
   // Hash username to pick a consistent color
   let hash = 0;
   for (let i = 0; i < username.length; i++) {
@@ -27,55 +30,50 @@ function getDefaultAvatar(username: string): string {
   return `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${encodeURIComponent(username)}&backgroundColor=${color}`;
 }
 
+/**
+ * POST /api/auth/register - { email, username, password }
+ * With email set up (SMTP_*), this only sends a 6-digit code; the account is created by /api/auth/register/verify.
+ * Without email set up, the account is created right away (local testing).
+ */
 export async function POST(req: Request) {
   try {
-    const { email, username, password } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const email = normalizeEmail(body.email);
+    const username = cleanUsername(body.username);
+    if (!email) return NextResponse.json({ error: 'Enter a real email address.', field: 'email' }, { status: 400 });
+    if (!username) return NextResponse.json({ error: 'Username: 2–32 letters, numbers, _ or . only.', field: 'username' }, { status: 400 });
+    const pwProblem = passwordProblem(body.password);
+    if (pwProblem) return NextResponse.json({ error: pwProblem, field: 'password' }, { status: 400 });
 
-    if (!email || !username || !password) {
-      return NextResponse.json({ error: 'All fields are required' }, { status: 400 });
+    if (await findUserByEmail(email)) {
+      return NextResponse.json({ error: 'This email already has an account. Log in instead.', field: 'email' }, { status: 409 });
+    }
+    if (await usernameTaken(username)) {
+      return NextResponse.json({ error: `@${username} is taken. Try another.`, field: 'username' }, { status: 409 });
     }
 
-    if (username.length < 2 || username.length > 32) {
-      return NextResponse.json({ error: 'Username must be 2–32 characters' }, { status: 400 });
-    }
+    const passwordHash = await hashPassword(body.password);
 
-    if (password.length < 6) {
-      return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 });
+    if (mailEnabled()) {
+      const wait = await sendCooldown(email, 'SIGNUP');
+      if (wait > 0) return NextResponse.json({ error: `Wait ${wait}s before asking for another code.`, resendIn: wait }, { status: 429 });
+      const code = await issueCode(email, 'SIGNUP', JSON.stringify({ username, passwordHash }));
+      try {
+        await sendMail(email, codeEmail('SIGNUP', code, username));
+      } catch (err) {
+        console.error('Signup email failed:', err);
+        return NextResponse.json({ error: 'Could not send the email. Check the address and try again.' }, { status: 502 });
+      }
+      return NextResponse.json({ needsCode: true, email, resendIn: 60 });
     }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanUsername = username.trim();
-
-    const existingEmail = await prisma.user.findUnique({
-      where: { email: cleanEmail },
-    });
-    if (existingEmail) {
-      return NextResponse.json({ error: 'Email address is already registered. Please sign in.' }, { status: 409 });
-    }
-
-    if (!/^[A-Za-z0-9_.]{2,32}$/.test(cleanUsername)) {
-      return NextResponse.json({ error: 'Username can use letters, numbers, _ and . only (2–32 characters).' }, { status: 400 });
-    }
-    const existingUsername = await prisma.$queryRaw<{ id: string }[]>`SELECT id FROM User WHERE LOWER(username) = LOWER(${cleanUsername}) LIMIT 1`;
-    if (existingUsername.length) {
-      return NextResponse.json({ error: `Username "@${cleanUsername}" is already taken. Please choose another.` }, { status: 409 });
-    }
-
-    const hashedPassword = await hashPassword(password);
-    const avatarUrl = getDefaultAvatar(cleanUsername);
 
     const user = await prisma.user.create({
-      data: { email: cleanEmail, username: cleanUsername, password: hashedPassword, avatarUrl },
+      data: { email, username, password: passwordHash, avatarUrl: getDefaultAvatar(username) },
     });
-
     const token = signToken({ userId: user.id, username: user.username });
-
-    return NextResponse.json({
-      token,
-      user: { id: user.id, email: user.email, username: user.username, avatarUrl: user.avatarUrl },
-    });
+    return NextResponse.json({ token, user: sessionUser(user) });
   } catch (error) {
     console.error('Register error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
   }
 }

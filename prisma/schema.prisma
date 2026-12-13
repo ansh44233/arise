@@ -33,6 +33,9 @@ model User {
   xpDay        String?   // UTC day (YYYY-MM-DD) that xpToday counts
   lastXpAt     DateTime?
   onboardedAt  DateTime?
+  // Sign-in: set when the email was proven with a code; tokens issued before passwordChangedAt stop working
+  emailVerifiedAt   DateTime?
+  passwordChangedAt DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -213,3 +216,18 @@ model MessageReaction {
   @@unique([messageId, userId, emoji])
 }
 
+
+// One-time 6-digit codes sent by email (sign-up and password reset). Only a hash of the code is stored.
+model EmailCode {
+  id        String   @id @default(uuid())
+  email     String
+  purpose   String   // SIGNUP, RESET
+  codeHash  String
+  // SIGNUP: JSON { username, passwordHash } kept until the code is confirmed
+  payload   String?
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([email, purpose])
+}

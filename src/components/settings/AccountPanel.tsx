@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Pencil } from 'lucide-react';
+import { Check, Copy, KeyRound, Pencil } from 'lucide-react';
 import { getClass } from '@/lib/classes';
 import { levelFromXp, levelProgress } from '@/lib/progression';
 import { AvatarFrame } from '@/components/profile/ProfileCard';
@@ -19,7 +19,59 @@ interface AccountUser {
 }
 
 /** "My Account": who you are in Veyra, and the sign-in details only you can see. */
-export default function AccountPanel({ user, onEditProfile }: { user: AccountUser; onEditProfile: () => void }) {
+function ChangePassword({ token, onToken }: { token: string; onToken: (t: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ok = next.length >= 8 && /[A-Za-z]/.test(next) && /[0-9]/.test(next);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      const res = await fetch('/api/auth/password/change', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ currentPassword: current, newPassword: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setMsg({ text: data.error || 'Could not change the password.', error: true }); return; }
+      onToken(data.token);
+      setCurrent(''); setNext(''); setOpen(false);
+      setMsg({ text: 'Password changed. Other devices are logged out.' });
+    } catch {
+      setMsg({ text: 'Network error. Try again.', error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={styles.row} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+        <div>
+          <div className={styles.rowLabel}>Password</div>
+          <div className={styles.rowHint}>{msg ? <span style={{ color: msg.error ? '#ff8a8a' : '#7ee0a1', fontWeight: 700 }}>{msg.text}</span> : 'Changing it logs you out on other devices.'}</div>
+        </div>
+        {!open && <button className={styles.ghostBtn} onClick={() => { setOpen(true); setMsg(null); }}><KeyRound size={14} /> Change</button>}
+      </div>
+      {open && (
+        <form className={styles.pwForm} onSubmit={save}>
+          <input type="password" placeholder="Current password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} required />
+          <input type="password" placeholder="New password (8+ characters, a letter and a number)" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} required />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <button type="button" className={styles.ghostBtn} onClick={() => { setOpen(false); setMsg(null); }}>Cancel</button>
+            <button type="submit" className={styles.primaryBtn} disabled={busy || !current || !ok}>{busy ? 'Saving' : 'Save password'}</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export default function AccountPanel({ user, onEditProfile, token, onToken }: { user: AccountUser; onEditProfile: () => void; token: string; onToken: (t: string) => void }) {
   const cls = getClass(user.className);
   const xp = user.xp ?? 0;
   const level = levelFromXp(xp);
@@ -81,6 +133,7 @@ export default function AccountPanel({ user, onEditProfile }: { user: AccountUse
           </div>
           <button className={styles.ghostBtn} onClick={copyId}>{copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button>
         </div>
+        <ChangePassword token={token} onToken={onToken} />
       </section>
     </div>
   );

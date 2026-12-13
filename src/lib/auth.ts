@@ -16,11 +16,11 @@ export function signToken(payload: { userId: string; username: string }): string
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
 }
 
-export function verifyToken(token: string): { userId: string; username: string } {
-  return jwt.verify(token, JWT_SECRET) as { userId: string; username: string };
+export function verifyToken(token: string): { userId: string; username: string; iat?: number } {
+  return jwt.verify(token, JWT_SECRET) as { userId: string; username: string; iat?: number };
 }
 
-export function getUserFromRequest(req: Request): { userId: string; username: string } | null {
+export function getUserFromRequest(req: Request): { userId: string; username: string; iat?: number } | null {
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
@@ -36,6 +36,8 @@ export async function getAuthenticatedUser(req: Request) {
   if (!tokenUser) return null;
   const dbUser = await prisma.user.findUnique({ where: { id: tokenUser.userId } });
   if (!dbUser) return null;
+  // A password change or reset signs out every older session.
+  if (dbUser.passwordChangedAt && tokenUser.iat && tokenUser.iat * 1000 < dbUser.passwordChangedAt.getTime() - 1000) return null;
   return { userId: dbUser.id, username: dbUser.username, user: dbUser };
 }
 

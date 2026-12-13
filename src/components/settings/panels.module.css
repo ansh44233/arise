@@ -134,3 +134,16 @@
   .heroBody { padding: 18px; }
   .title { display: none; }
 }
+
+.pwForm { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pwForm input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.12);
+  background: rgba(10,13,31,0.8);
+  color: var(--veyra-starlight);
+  font: inherit;
+}
+.pwForm input:focus { outline: none; border-color: var(--veyra-gilt); }
+.primaryBtn:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
