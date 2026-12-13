@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronRight, SkipForward, Volume2, VolumeX } from 'lucide-react';
 import { CLASSES, type WorldClass } from '@/lib/classes';
-import ClassEmblem from '@/components/world/ClassEmblem';
+import ClassCharacter from '@/components/world/ClassCharacter';
 import StoryCanvas from './StoryCanvas';
 import { STORY } from './story';
 import { Narrator } from './narrator';
@@ -26,6 +26,13 @@ export default function WelcomePage() {
   const narrator = useRef<Narrator | null>(null);
   const ambience = useRef<Ambience | null>(null);
   const runId = useRef(0);
+  const [videos, setVideos] = useState(false);
+
+  useEffect(() => {
+    fetch('/art/story/scene-1.mp4', { method: 'HEAD' })
+      .then(r => setVideos(r.ok && (r.headers.get('content-type') || '').startsWith('video')))
+      .catch(() => {});
+  }, []);
 
   // Auth + "already chose a class" check. ?replay=1 lets people watch the story again.
   useEffect(() => {
@@ -138,6 +145,30 @@ export default function WelcomePage() {
     <main className={styles.root}>
       <StoryCanvas scene={phase === 'choose' ? 6 : phase === 'story' ? scene : 0} />
 
+      {/* Optional pro animation: public/art/story/scene-<n>.mp4 replaces the drawn scene when present. */}
+      {phase === 'story' && videos && (
+        <video
+          key={scene}
+          className={styles.sceneVideo}
+          src={`/art/story/scene-${scene + 1}.mp4`}
+          autoPlay
+          muted
+          playsInline
+          loop
+        />
+      )}
+
+      {phase === 'story' && scene === 2 && (
+        <div className={styles.cast} aria-hidden="true">
+          {CLASSES.map((c, i) => (
+            <div key={c.id} className={styles.castMember} style={{ animationDelay: `${0.6 + i * 0.45}s`, ['--glow' as string]: c.glow }}>
+              <ClassCharacter id={c.id} size={110} />
+              <span style={{ color: c.color }}>{c.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {phase === 'loading' && <div className={styles.center}><div className={styles.spinner} /></div>}
 
       {phase === 'gate' && (
@@ -188,7 +219,7 @@ export default function WelcomePage() {
                 onClick={() => pick(c)}
                 aria-pressed={picked?.id === c.id}
               >
-                <span className={styles.emblem}><ClassEmblem id={c.id} size={34} color={c.color} /></span>
+                <span className={styles.portrait}><ClassCharacter id={c.id} size={120} active={picked?.id === c.id} /></span>
                 <span className={styles.cardName}>{c.name}</span>
                 <span className={styles.cardTag}>{c.tagline}</span>
                 <span className={styles.cardShard}>{c.shard}</span>

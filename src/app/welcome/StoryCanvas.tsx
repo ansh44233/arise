@@ -197,9 +197,6 @@ export default function StoryCanvas({ scene }: Props) {
           const color = CLASSES[i].glow;
           glow(x, y, 90 * land + 10, color, 0.8);
           glow(x, y, 10, '#ffffff', 0.9);
-          if (land >= 1) {
-            for (let k = -1; k <= 1; k++) figure(x + k * 26, y + 40, 0.28);
-          }
         });
       }
 
