@@ -3,6 +3,22 @@ const { parse } = require('url');
 const next = require('next');
 const { Server } = require('socket.io');
 const lkProxy = require('./livekit-proxy');
+const jwt = require('jsonwebtoken');
+const { randomUUID } = require('crypto');
+
+// Small Prisma client for socket-side checks (created on first use).
+let prismaClient = null;
+const db = () => { if (!prismaClient) { const { PrismaClient } = require('@prisma/client'); prismaClient = new PrismaClient(); } return prismaClient; };
+async function canCall(a, b) {
+  try {
+    const friend = await db().friendship.findFirst({ where: { status: 'ACCEPTED', OR: [{ senderId: a, receiverId: b }, { senderId: b, receiverId: a }] }, select: { id: true } });
+    if (friend) return true;
+    const dm = await db().directConversation.findFirst({ where: { OR: [{ userOneId: a, userTwoId: b }, { userOneId: b, userTwoId: a }] }, select: { id: true } });
+    return Boolean(dm);
+  } catch (e) { console.error('canCall failed', e.message); return false; }
+}
+
+const JWT_SECRET = process.env.JWT_SECRET || 'arise-secret-fresh-reset-2026';
 
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = '0.0.0.0';
@@ -53,12 +69,83 @@ app.prepare().then(() => {
     io.emit('voice-users-update', { channelId, users });
   }
 
+  // Sockets prove who they are with the same token as the HTTP API (sent in the handshake).
+  io.use((socket, nextFn) => {
+    const token = socket.handshake.auth && socket.handshake.auth.token;
+    if (token) {
+      try {
+        const payload = jwt.verify(token, JWT_SECRET);
+        socket.data.userId = payload.userId;
+      } catch { /* treated as signed out */ }
+    }
+    nextFn();
+  });
+
+  // ── 1:1 CALLS (ringing only; media goes through LiveKit) ──
+  // callId -> { id, from, to, type, state: 'ringing' | 'live', timer }
+  const calls = new Map();
+  const RING_MS = 45000;
+  const emitToUser = (userId, event, payload) => {
+    const sid = userSocketMap.get(userId);
+    if (sid) io.to(sid).emit(event, payload);
+    return Boolean(sid);
+  };
+  const callOf = (userId) => { for (const c of calls.values()) if (c.from === userId || c.to === userId) return c; return null; };
+  const finishCall = (call, event, payload) => {
+    if (call.timer) clearTimeout(call.timer);
+    calls.delete(call.id);
+    emitToUser(call.from, event, { callId: call.id, ...payload });
+    emitToUser(call.to, event, { callId: call.id, ...payload });
+  };
+
   io.on('connection', (socket) => {
     console.log('✅ Connected:', socket.id);
+    const me = () => socket.data.userId || null;
+
+    socket.on('call:invite', async ({ toUserId, type, from } = {}) => {
+      const uid = me();
+      if (!uid || !toUserId || toUserId === uid) return;
+      if (!(await canCall(uid, toUserId))) { socket.emit('call:failed', { reason: 'You can only call friends.' }); return; }
+      if (callOf(uid)) { socket.emit('call:failed', { reason: 'You are already in a call.' }); return; }
+      if (callOf(toUserId)) { socket.emit('call:failed', { reason: 'They are in another call.' }); return; }
+      if (!userSocketMap.get(toUserId)) { socket.emit('call:failed', { reason: 'They are offline right now.' }); return; }
+      const call = { id: randomUUID(), from: uid, to: toUserId, type: type === 'video' ? 'video' : 'voice', state: 'ringing', timer: null };
+      call.timer = setTimeout(() => { if (calls.get(call.id)?.state === 'ringing') finishCall(call, 'call:missed', {}); }, RING_MS);
+      calls.set(call.id, call);
+      socket.emit('call:ringing', { callId: call.id, toUserId, type: call.type });
+      const caller = connectedUsers.get(socket.id) || {};
+      emitToUser(toUserId, 'call:incoming', {
+        callId: call.id,
+        type: call.type,
+        from: { id: uid, username: caller.username || (from && from.username) || 'Someone', avatarUrl: caller.avatarUrl || (from && from.avatarUrl) || null },
+      });
+    });
+
+    socket.on('call:accept', ({ callId } = {}) => {
+      const call = calls.get(callId);
+      if (!call || call.to !== me() || call.state !== 'ringing') return;
+      call.state = 'live';
+      if (call.timer) clearTimeout(call.timer);
+      call.timer = null;
+      emitToUser(call.from, 'call:accepted', { callId });
+    });
+
+    socket.on('call:decline', ({ callId } = {}) => {
+      const call = calls.get(callId);
+      if (call && call.to === me()) finishCall(call, 'call:declined', {});
+    });
+
+    socket.on('call:end', ({ callId } = {}) => {
+      const call = calls.get(callId);
+      const uid = me();
+      if (call && (call.from === uid || call.to === uid)) finishCall(call, call.state === 'ringing' ? 'call:cancelled' : 'call:ended', { by: uid });
+    });
 
     // ── ONLINE PRESENCE ──────────────────────────────
     socket.on('user-online', (userData) => {
       if (!userData?.userId) return;
+      // Only the account this socket signed in as can go online (older clients without a token still work).
+      if (socket.data.userId && socket.data.userId !== userData.userId) return;
 
       // Single-session override: disconnect older session if same user connects in new tab/device
       const existingSocketId = userSocketMap.get(userData.userId);
@@ -302,7 +389,13 @@ app.prepare().then(() => {
       const userData = connectedUsers.get(socket.id);
 
       if (userData) {
-        userSocketMap.delete(userData.userId);
+        if (userSocketMap.get(userData.userId) === socket.id) userSocketMap.delete(userData.userId);
+        // A short network blip should not hang up: give the socket 15 seconds to come back.
+        const uid = userData.userId;
+        setTimeout(() => {
+          const call = callOf(uid);
+          if (call && !userSocketMap.get(uid)) finishCall(call, call.state === 'ringing' ? 'call:cancelled' : 'call:ended', { by: uid, reason: 'disconnected' });
+        }, 15000);
       }
       connectedUsers.delete(socket.id);
 

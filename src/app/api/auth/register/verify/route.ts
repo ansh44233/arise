@@ -3,7 +3,7 @@ import prisma from '@/lib/prisma';
 import { signToken } from '@/lib/auth';
 import { findUserByEmail, sessionUser, usernameTaken } from '@/lib/accountRules';
 import { checkCode, normalizeEmail } from '@/lib/emailCodes';
-import { getDefaultAvatar } from '../route';
+import { getDefaultAvatar } from '@/lib/defaultAvatar';
 
 // POST /api/auth/register/verify - { email, code } creates the account once the code matches
 export async function POST(req: Request) {

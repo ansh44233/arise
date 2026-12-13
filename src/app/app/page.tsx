@@ -16,6 +16,7 @@ import ClassTag, { classNameColor } from '@/components/world/ClassTag';
 import MessageContent from '@/components/chat/MessageContent';
 import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
+import CallStage, { type LkCall, type CallPeer } from '@/components/voice/CallStage';
 import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
 import { resolveLivekitUrl } from '@/lib/voice/livekitEnv';
 import { getClass } from '@/lib/classes';
@@ -129,6 +130,8 @@ let socket: Socket | null = null;
 
 
 /** CSS variables that tint the whole app in the player's class colour. */
+const nowMs = () => Date.now();
+
 function auraStyle(className?: string | null): React.CSSProperties {
   const cls = getClass(className);
   if (!cls) return {};
@@ -238,6 +241,12 @@ export default function AppPage() {
   // LiveKit (SFU) voice: used when the server has LIVEKIT_* set, otherwise the peer-to-peer mesh below is used.
   const [voiceProvider, setVoiceProvider] = useState<'mesh' | 'livekit'>('mesh');
   const voiceProviderUrlRef = useRef('');
+  // 1:1 calls over LiveKit (ringing goes through the socket server)
+  const [lkCall, setLkCall] = useState<LkCall | null>(null);
+  const [callMinimized, setCallMinimized] = useState(false);
+  const lkCallRef = useRef<LkCall | null>(null);
+  useEffect(() => { lkCallRef.current = lkCall; }, [lkCall]);
+  const callEventsRef = useRef<Record<string, (data: never) => void>>({});
   const lkLeaveHandlerRef = useRef<() => void>(() => {});
   const lk = useLiveKitVoice({
     onLocalState: (st) => { setIsMuted(!st.micOn); setIsDeafened(st.deafened); setIsScreenSharing(st.screenOn); setIsCamOn(st.cameraOn); },
@@ -550,7 +559,7 @@ export default function AppPage() {
   /* ─── Socket + WebRTC events ─────────────────────────────── */
   useEffect(() => {
     if (!token || !user) return;
-    socket = io(window.location.origin, { transports: ['websocket', 'polling'] });
+    socket = io(window.location.origin, { transports: ['websocket', 'polling'], auth: { token } });
     
     socket.on('connect', () => {
       socket?.emit('user-online', { userId: user.id, username: user.username, avatarUrl: user.avatarUrl });
@@ -765,6 +774,11 @@ export default function AppPage() {
     socket.on('dm-call-rejected', () => { stopRingtone(); endCall(); showToast('Call was declined.'); });
     socket.on('dm-call-ended', () => { stopRingtone(); endCall(); });
 
+    // 1:1 calls over LiveKit; handlers live in a ref so they always see the latest state.
+    for (const ev of ['call:ringing', 'call:incoming', 'call:accepted', 'call:declined', 'call:cancelled', 'call:ended', 'call:missed', 'call:failed']) {
+      socket.on(ev, (data: unknown) => callEventsRef.current[ev]?.(data as never));
+    }
+
     return () => { socket?.disconnect(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user]);
@@ -864,6 +878,10 @@ export default function AppPage() {
   /* ─── Voice Channel ─────────────────────────────────────── */
   const joinVoiceChannel = async (channel: Channel) => {
     if (!user || !socket) return;
+    if (lkCallRef.current) {
+      if (!window.confirm('Leave your call to join this voice channel?')) return;
+      hangupLkCall();
+    }
     if (activeVoiceChannelId === channel.id) {
       setActiveChannel(channel);
       setIsHome(false);
@@ -1126,8 +1144,96 @@ export default function AppPage() {
   };
 
   /* ─── DM Calls ──────────────────────────────────────────── */
+  /* ─── 1:1 calls over LiveKit ─────────────────────────────── */
+  const peerOf = (u: { id: string; username: string; displayName?: string | null; avatarUrl?: string | null }): CallPeer =>
+    ({ id: u.id, username: u.username, displayName: u.displayName ?? null, avatarUrl: u.avatarUrl ?? null });
+
+  const clearLkCall = async (sound: 'callEnd' | null) => {
+    stopLoop();
+    const had = lkCallRef.current;
+    lkCallRef.current = null;
+    setLkCall(null);
+    setCallMinimized(false);
+    if (had && lk.channelId?.startsWith('dm_')) await lk.leave().catch(() => {});
+    if (sound) playSound(sound);
+  };
+
+  const joinLkCall = async (call: LkCall, withVideo: boolean) => {
+    const next: LkCall = { ...call, phase: 'connecting' };
+    lkCallRef.current = next; setLkCall(next);
+    try {
+      if (activeVoiceChannelId) await leaveVoiceChannel();
+      const res = await fetch(`/api/voice/dm-token?peerId=${encodeURIComponent(call.peer.id)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) throw new Error(data.error || 'Could not start the call');
+      await lk.join({ url: resolveLivekitUrl(data.url || voiceProviderUrlRef.current), token: data.token, channelId: data.room, inputDeviceId: selectedInputDevice || undefined });
+      if (withVideo) await lk.toggleCamera().catch(() => {});
+      if (!lkCallRef.current || lkCallRef.current.peer.id !== call.peer.id) return; // hung up meanwhile
+      const live: LkCall = { ...next, phase: 'live', startedAt: nowMs() };
+      lkCallRef.current = live; setLkCall(live);
+      playSound('callConnect');
+    } catch (err) {
+      const e = err as Error;
+      showToast(e?.name === 'NotAllowedError' ? 'Microphone is blocked. Allow it in the browser and try again.' : `Call failed: ${e?.message || 'unknown error'}`, true);
+      if (lkCallRef.current?.callId) socket?.emit('call:end', { callId: lkCallRef.current.callId });
+      await clearLkCall(null);
+    }
+  };
+
+  const startLkCall = (target: User, type: 'voice' | 'video') => {
+    if (lkCallRef.current) { showToast('You are already in a call.', true); return; }
+    if (!socket?.connected) { showToast('Not connected. Check your internet and try again.', true); return; }
+    const call: LkCall = { peer: peerOf(target), type, phase: 'outgoing' };
+    lkCallRef.current = call; setLkCall(call);
+    socket.emit('call:invite', { toUserId: target.id, type, from: { username: user?.displayName || user?.username, avatarUrl: user?.avatarUrl } });
+    startLoop('callOutgoing');
+  };
+
+  const hangupLkCall = () => {
+    const c = lkCallRef.current;
+    if (c?.callId) socket?.emit(c.phase === 'incoming' ? 'call:decline' : 'call:end', { callId: c.callId });
+    void clearLkCall(c && c.phase !== 'incoming' ? 'callEnd' : null);
+  };
+
+  const acceptLkCall = (withVideo: boolean) => {
+    const c = lkCallRef.current;
+    if (!c || c.phase !== 'incoming' || !c.callId) return;
+    stopLoop('callIncoming');
+    socket?.emit('call:accept', { callId: c.callId });
+    void joinLkCall(c, withVideo);
+  };
+
+  useEffect(() => { callEventsRef.current = {
+    'call:ringing': ((d: { callId: string }) => {
+      const c = lkCallRef.current;
+      if (c && c.phase === 'outgoing') { const n = { ...c, callId: d.callId }; lkCallRef.current = n; setLkCall(n); }
+    }) as (data: never) => void,
+    'call:incoming': ((d: { callId: string; type: 'voice' | 'video'; from: { id: string; username: string; avatarUrl?: string | null } }) => {
+      if (lkCallRef.current) { socket?.emit('call:decline', { callId: d.callId }); return; }
+      const known = friends.find(f => f.id === d.from.id);
+      const call: LkCall = { callId: d.callId, type: d.type, phase: 'incoming', peer: known ? peerOf(known) : peerOf(d.from) };
+      lkCallRef.current = call; setLkCall(call);
+      startLoop('callIncoming');
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(`${call.peer.displayName || call.peer.username} is calling`, { body: 'Open Arise to answer.', tag: 'arise-call' }); } catch { /* not allowed */ }
+      }
+    }) as (data: never) => void,
+    'call:accepted': ((d: { callId: string }) => {
+      const c = lkCallRef.current;
+      if (!c || c.callId !== d.callId) return;
+      stopLoop('callOutgoing');
+      void joinLkCall(c, c.type === 'video');
+    }) as (data: never) => void,
+    'call:declined': (() => { const c = lkCallRef.current; void clearLkCall('callEnd'); if (c) showToast(`${c.peer.displayName || c.peer.username} declined the call.`); }) as (data: never) => void,
+    'call:cancelled': (() => { const c = lkCallRef.current; const wasIncoming = c?.phase === 'incoming'; void clearLkCall(wasIncoming ? null : 'callEnd'); if (c && wasIncoming) showToast(`Missed call from ${c.peer.displayName || c.peer.username}`); }) as (data: never) => void,
+    'call:ended': (() => { if (lkCallRef.current) void clearLkCall('callEnd'); }) as (data: never) => void,
+    'call:missed': (() => { const c = lkCallRef.current; void clearLkCall(null); if (c) showToast(c.phase === 'incoming' ? `Missed call from ${c.peer.displayName || c.peer.username}` : `${c.peer.displayName || c.peer.username} did not answer.`); }) as (data: never) => void,
+    'call:failed': ((d: { reason?: string }) => { void clearLkCall(null); showToast(d.reason || 'Could not call.', true); }) as (data: never) => void,
+  }; });
+
   const startCall = async (targetUser: User, type: 'voice' | 'video') => {
     if (!socket || !user) return;
+    if (voiceProvider === 'livekit') { startLkCall(targetUser, type); return; }
     try {
       callPeerSocketIdRef.current = null;
       pendingCallIceCandidatesRef.current = [];
@@ -3425,6 +3531,19 @@ export default function AppPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {lkCall && (
+        <CallStage
+          call={lkCall}
+          voice={lk}
+          minimized={callMinimized}
+          onMinimize={setCallMinimized}
+          onAccept={acceptLkCall}
+          onDecline={hangupLkCall}
+          onHangup={hangupLkCall}
+          onError={msg => showToast(msg, true)}
+        />
+      )}
 
       <AnimatePresence>
         {appToast && (

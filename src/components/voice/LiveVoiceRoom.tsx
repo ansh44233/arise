@@ -22,9 +22,10 @@ type Focus = { identity: string; kind: 'screen' | 'camera' } | null;
 
 const QUALITY_BARS: Record<VoiceParticipant['quality'], number> = { excellent: 3, good: 2, poor: 1, lost: 0, unknown: 3 };
 
-export default function LiveVoiceRoom({ voice, channelName, onLeave, onError }: {
+export default function LiveVoiceRoom({ voice, channelName, onLeave, onError, kind = 'voice' }: {
   voice: LiveKitVoice;
   channelName: string;
+  kind?: 'voice' | 'call';
   onLeave: () => void;
   onError: (message: string) => void;
 }) {
@@ -55,7 +56,7 @@ export default function LiveVoiceRoom({ voice, channelName, onLeave, onError }: 
       <header className={styles.header}>
         <Volume2 size={18} />
         <span className={styles.channelName}>{channelName}</span>
-        <span className={styles.livePill}>{status === 'reconnecting' ? 'RECONNECTING' : 'VOICE'}</span>
+        <span className={styles.livePill}>{status === 'reconnecting' ? 'RECONNECTING' : kind === 'call' ? 'CALL' : 'VOICE'}</span>
         <span className={styles.count}>{participants.length} in room</span>
         {me && (
           <span className={styles.signal} title={`Connection: ${me.quality}`}>
