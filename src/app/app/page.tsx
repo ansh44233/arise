@@ -17,6 +17,8 @@ import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
 import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
 import { getClass } from '@/lib/classes';
+import ProfileCard from '@/components/profile/ProfileCard';
+import ProfileEditor from '@/components/profile/ProfileEditor';
 import { levelFromXp, levelProgress, xpForLevel } from '@/lib/progression';
 
 /* ─── Types ─────────────────────────────────────────────── */
@@ -33,12 +35,19 @@ interface User {
   accentColor?: string | null;
   className?: string | null;
   xp?: number | null;
+  displayName?: string | null;
+  accentColor2?: string | null;
+  profileFrame?: string | null;
+  profileEffect?: string | null;
+  profileTitle?: string | null;
+  bannerPreset?: string | null;
+  createdAt?: string | null;
 }
 interface Friendship { id: string; senderId: string; receiverId: string; status: string; sender: User; receiver: User; }
 interface Server { id: string; name: string; ownerId?: string; channels: Channel[]; inviteCode?: string; }
 interface Channel { id: string; name: string; type: string; }
 interface ReactionSummary { emoji: string; userIds: string[]; }
-interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; user: { id: string; username: string; avatarUrl?: string; className?: string | null; xp?: number | null }; }
+interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; user: { id: string; username: string; displayName?: string | null; avatarUrl?: string; className?: string | null; xp?: number | null }; }
 
 const reactionRecord = (list?: ReactionSummary[]) => Object.fromEntries((list || []).map(r => [r.emoji, r.userIds]));
 const reactionsFromMessages = (list: Message[]) => Object.fromEntries(list.filter(m => m.reactions).map(m => [m.id, reactionRecord(m.reactions)]));
@@ -587,6 +596,16 @@ export default function AppPage() {
   const [isHome, setIsHome] = useState(true);
   const [friendsTab, setFriendsTab] = useState<'online' | 'all' | 'pending' | 'add'>('online');
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<User | null>(null);
+  const profilePopupId = selectedUserForProfile?.id;
+  useEffect(() => {
+    if (!profilePopupId || !token) return;
+    let gone = false;
+    fetch(`/api/profile?userId=${encodeURIComponent(profilePopupId)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(full => { if (!gone && full?.id) setSelectedUserForProfile(cur => (cur?.id === full.id ? { ...cur, ...full } : cur)); })
+      .catch(() => {});
+    return () => { gone = true; };
+  }, [profilePopupId, token]);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('account');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -612,6 +631,20 @@ export default function AppPage() {
     setEditAccentColor(pu.accentColor || '#6366f1');
 
     // New accounts go through the story and class choice first; also refreshes class + XP.
+    // Refresh the cached user with the saved profile (display name, frame, theme...)
+    fetch('/api/profile', { headers: { Authorization: `Bearer ${t}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(full => {
+        if (!full?.id) return;
+        setUser(prev => {
+          if (!prev || prev.id !== full.id) return prev;
+          const next = { ...prev, ...full };
+          localStorage.setItem('user', JSON.stringify(next));
+          return next;
+        });
+      })
+      .catch(() => {});
+
     fetch('/api/onboarding', { headers: { Authorization: `Bearer ${t}` } })
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
@@ -1790,6 +1823,25 @@ export default function AppPage() {
     }
   };
 
+  /** Stores a freshly saved profile and tells everyone else about it. */
+  const applySavedProfile = (updated: User) => {
+    setUser(updated);
+    localStorage.setItem('user', JSON.stringify(updated));
+    socket?.emit('user-online', { userId: updated.id, username: updated.username, avatarUrl: updated.avatarUrl });
+    socket?.emit('profile-updated', { user: updated });
+    if (activeVoiceChannelId) {
+      socket?.emit('voice-join', {
+        channelId: activeVoiceChannelId,
+        channelName: channels.find(c => c.id === activeVoiceChannelId)?.name,
+        serverName: activeServer?.name || 'Arise Main',
+        userId: updated.id,
+        username: updated.username,
+        avatarUrl: updated.avatarUrl,
+        sfu: voiceProvider === 'livekit',
+      });
+    }
+  };
+
   const saveProfile = async () => {
     if (!token || !user) return;
     try {
@@ -2071,7 +2123,7 @@ export default function AppPage() {
             <div
               className={styles.messageAvatar}
               style={msgUser.avatarUrl ? { backgroundImage: `url(${msgUser.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
-              onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '' })}
+              onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '', avatarUrl: msgUser.avatarUrl, className: msgUser.className, xp: msgUser.xp, displayName: msgUser.displayName })}
             >
               {!msgUser.avatarUrl && msgUser.username.charAt(0).toUpperCase()}
             </div>
@@ -2085,9 +2137,9 @@ export default function AppPage() {
               <span
                 className={`${styles.messageAuthor} ${isOwn ? styles.messageAuthorSelf : ''}`}
                 style={classNameColor(msgUser.className) ? { color: classNameColor(msgUser.className) } : undefined}
-                onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '' })}
+                onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '', avatarUrl: msgUser.avatarUrl, className: msgUser.className, xp: msgUser.xp, displayName: msgUser.displayName })}
               >
-                {msgUser.username}
+                {msgUser.displayName || msgUser.username}
               </span>
               <ClassTag className={msgUser.className} xp={msgUser.xp} />
               <span className={styles.messageTimestamp}>{fmtDate(msg.createdAt)} at {fmt(msg.createdAt)}</span>
@@ -2654,7 +2706,7 @@ export default function AppPage() {
                   <span className={styles.hudLevel}>{level}</span>
                 </div>
                 <div className={styles.userPanelInfo} onClick={() => setSelectedUserForProfile(user)}>
-                  <div className={styles.userPanelName}>{user.username}</div>
+                  <div className={styles.userPanelName}>{user.displayName || user.username}</div>
                   <div className={styles.userPanelStatus}>{activeVoiceChannelId ? 'In voice' : cls ? cls.name : 'Wanderer'}</div>
                 </div>
                 <button className={styles.userPanelBtn} onClick={() => setShowSettings(true)} title="Settings"><Settings size={16} /></button>
@@ -2859,7 +2911,7 @@ export default function AppPage() {
                           {!m.avatarUrl && m.username.charAt(0).toUpperCase()}
                           <div className={`${styles.memberStatus} ${styles.memberOnline}`} />
                         </div>
-                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
+                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.displayName || m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
                       </div>
                     ))}
                     <div className={styles.memberCategory} style={{ marginTop: 12 }}>Offline — {serverMembers.filter(m => !isUserOnline(m.id)).length}</div>
@@ -2869,7 +2921,7 @@ export default function AppPage() {
                           {!m.avatarUrl && m.username.charAt(0).toUpperCase()}
                           <div className={`${styles.memberStatus} ${styles.memberOffline}`} />
                         </div>
-                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
+                        <div className={styles.memberInfo}><div className={styles.memberName} style={classNameColor(m.className) ? { color: classNameColor(m.className) } : undefined}>{m.displayName || m.username}<ClassTag className={m.className} xp={m.xp} compact /></div></div>
                       </div>
                     ))}
                   </div>
@@ -3043,7 +3095,7 @@ export default function AppPage() {
                 <button className={`${styles.settingsItem} ${styles.settingsItemDanger}`} onClick={handleLogout}><LogOut size={14} style={{ display: 'inline', marginRight: 6 }} />Log Out</button>
               </div>
             </div>
-            <div className={styles.settingsContent}>
+            <div className={`${styles.settingsContent} ${settingsTab === 'profile' ? styles.settingsContentWide : ''}`}>
               {settingsTab === 'account' && (
                 <>
                   <h2 className={styles.settingsTitle}>My Account</h2>
@@ -3083,155 +3135,9 @@ export default function AppPage() {
               {settingsTab === 'profile' && (
                 <>
                   <h2 className={styles.settingsTitle}>Edit Profile</h2>
-
-                  <div className={styles.profileEditLayout}>
-                    {/* ── LEFT: Form Fields ── */}
-                    <div className={styles.profileEditForm}>
-                      {profileSaveMsg && (
-                        <div style={{ color: profileSaveMsg.includes('failed') || profileSaveMsg.includes('error') ? 'var(--red)' : 'var(--green)', marginBottom: 16, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 8, background: profileSaveMsg.includes('failed') || profileSaveMsg.includes('error') ? 'rgba(237,66,69,0.12)' : 'rgba(87,242,135,0.12)' }}>
-                          <Check size={16} />{profileSaveMsg}
-                        </div>
-                      )}
-
-                      {/* Avatar */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Avatar</div>
-                        <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-                          <div style={{ width: 72, height: 72, borderRadius: '50%', backgroundImage: editAvatarUrl ? `url(${editAvatarUrl})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center', background: editAvatarUrl ? undefined : (editAccentColor || '#6366f1'), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.8rem', fontWeight: 700, color: '#fff', flexShrink: 0, border: '3px solid var(--border)' }}>
-                            {!editAvatarUrl && user.username.charAt(0).toUpperCase()}
-                          </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <label className="btn-primary" style={{ cursor: 'pointer', padding: '8px 18px', fontSize: '0.85rem', display: 'inline-block', borderRadius: 6 }}>
-                              Upload Avatar
-                              <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onloadend = () => setEditAvatarUrl(r.result as string); r.readAsDataURL(f); }} />
-                            </label>
-                            <button className="btn-secondary" style={{ padding: '7px 14px', fontSize: '0.82rem' }} onClick={() => {
-                              const COLORS = ['5865F2','57F287','FEE75C','EB459E','ED4245','F47FFF','00B0F4'];
-                              let hash = 0;
-                              for (let i = 0; i < user.username.length; i++) hash = user.username.charCodeAt(i) + ((hash << 5) - hash);
-                              setEditAvatarUrl(`https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${encodeURIComponent(user.username)}&backgroundColor=${COLORS[Math.abs(hash) % COLORS.length]}`);
-                            }}>Generate Avatar</button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Banner */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Profile Banner</div>
-                        <div className={styles.bannerPreviewRow}>
-                          <div className={styles.bannerThumb} style={editBannerUrl ? { backgroundImage: `url(${editBannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: `linear-gradient(135deg, ${editAccentColor||'#6366f1'} 0%, #a855f7 100%)` }} />
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <label className="btn-secondary" style={{ cursor: 'pointer', padding: '7px 14px', fontSize: '0.82rem', display: 'inline-block', borderRadius: 6 }}>
-                              Change Banner
-                              <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onloadend = () => setEditBannerUrl(r.result as string); r.readAsDataURL(f); }} />
-                            </label>
-                            {editBannerUrl && <button className="btn-secondary" style={{ padding: '7px 14px', fontSize: '0.82rem', color: 'var(--red)' }} onClick={() => setEditBannerUrl('')}>Remove</button>}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Accent Color */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Profile Color</div>
-                        <div className={styles.colorPickerPresets}>
-                          {['#6366f1','#5865f2','#eb459e','#57f287','#fee75c','#a855f7','#ed4245','#00b0f4','#ff7043','#1db954'].map(color => (
-                            <div
-                              key={color}
-                              className={`${styles.colorPresetCircle} ${editAccentColor === color ? styles.colorPresetCircleActive : ''}`}
-                              style={{ background: color }}
-                              onClick={() => setEditAccentColor(color)}
-                              title={color}
-                            />
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* About Me */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>About Me <span style={{ fontWeight: 400, fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: 6 }}>{editAbout.length}/200</span></div>
-                        <textarea className={styles.settingsTextarea} placeholder="Tell everyone a little about yourself..." value={editAbout} onChange={e => setEditAbout(e.target.value)} rows={4} maxLength={200} />
-                      </div>
-
-                      {/* Custom Status */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Custom Status</div>
-                        <input className={styles.modalInput} placeholder="e.g. Chilling 🎮" value={editCustomStatus} onChange={e => setEditCustomStatus(e.target.value)} maxLength={60} />
-                      </div>
-
-                      {/* Pronouns */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Pronouns</div>
-                        <input className={styles.modalInput} placeholder="e.g. he/him, she/her, they/them" value={editPronouns} onChange={e => setEditPronouns(e.target.value)} maxLength={20} />
-                      </div>
-
-                      {/* Auto-badges info */}
-                      <div className={styles.settingsSection}>
-                        <div className={styles.settingsSectionTitle}>Your Badges <span style={{ fontWeight: 400, fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: 4 }}>— earned automatically</span></div>
-                        {user.badges && user.badges.length > 0 ? (
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-                            {user.badges.split(',').filter(Boolean).map(bKey => {
-                              const b = BADGE_MAP[bKey.trim()];
-                              const Icon = BadgeIcons[bKey.trim()];
-                              if (!b || !Icon) return null;
-                              return (
-                                <div key={bKey} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: b.bg, border: `1px solid ${b.color}40` }}>
-                                  <Icon size={18} />
-                                  <span style={{ fontSize: '0.8rem', fontWeight: 600, color: b.color }}>{b.label}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: '0.83rem', color: 'var(--text-muted)', marginTop: 8, padding: '10px 14px', borderRadius: 8, background: 'var(--bg-tertiary)' }}>
-                            🏆 No badges yet — create a server, make friends, or send messages to earn them!
-                          </div>
-                        )}
-                      </div>
-
-                      <button className="btn-primary" onClick={saveProfile} style={{ marginTop: 16, width: '100%', padding: '11px 0', fontSize: '0.95rem', fontWeight: 700 }}>Save Changes</button>
-                    </div>
-
-                    {/* ── RIGHT: Live Profile Card Preview ── */}
-                    <div className={styles.profileEditPreview}>
-                      <div className={styles.previewLabel}>PREVIEW</div>
-                      <div className={styles.profileCardPreview} style={{ borderColor: editAccentColor || '#6366f1' }}>
-                        <div className={styles.profileCardBanner} style={editBannerUrl ? { backgroundImage: `url(${editBannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: `linear-gradient(135deg, ${editAccentColor||'#6366f1'} 0%, #a855f7 100%)` }} />
-                        <div className={styles.profileCardAvatarWrap}>
-                          <div className={styles.profileCardAvatar} style={{ background: editAvatarUrl ? 'transparent' : (editAccentColor||'#6366f1'), backgroundImage: editAvatarUrl ? `url(${editAvatarUrl})` : undefined, backgroundSize: 'cover', backgroundPosition: 'center' }}>
-                            {!editAvatarUrl && user.username.charAt(0).toUpperCase()}
-                          </div>
-                          <div className={styles.profileCardOnlineDot} />
-                        </div>
-                        <div className={styles.profileCardBody}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className={styles.profileCardName}>{user.username}</span>
-                            {editPronouns && <span className={styles.profilePronouns}>{editPronouns}</span>}
-                          </div>
-                          <div className={styles.profileCardTag}>@{user.username.toLowerCase()}</div>
-                          {editCustomStatus && <div className={styles.profileCardStatus}>💭 {editCustomStatus}</div>}
-                          {/* Show auto-badges */}
-                          {user.badges && user.badges.length > 0 && (
-                            <div className={styles.profileCardBadges}>
-                              {user.badges.split(',').filter(Boolean).map(bKey => {
-                                const b = BADGE_MAP[bKey.trim()];
-                                const Icon = BadgeIcons[bKey.trim()];
-                                if (!b || !Icon) return null;
-                                return (
-                                  <div key={bKey} className={styles.profileCardBadge} title={b.label} style={{ background: b.bg }}>
-                                    <Icon size={16} />
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {editAbout && <div className={styles.profileCardAbout}>{editAbout}</div>}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <ProfileEditor profile={user} token={token} onSaved={updated => applySavedProfile(updated as User)} />
                 </>
               )}
-
 
               {settingsTab === 'appearance' && (
 
@@ -3484,70 +3390,14 @@ export default function AppPage() {
       <AnimatePresence>
         {selectedUserForProfile && (
           <motion.div className={styles.modalOverlay} onClick={() => setSelectedUserForProfile(null)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className={styles.profilePopup} style={{ borderColor: getClass(selectedUserForProfile.className)?.color || selectedUserForProfile.accentColor || '#6366f1', ...auraStyle(selectedUserForProfile.className) }} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
-              <button className={styles.profileCloseBtn} onClick={() => setSelectedUserForProfile(null)}><X size={16} /></button>
-              
-              {/* Banner */}
-              <div className={styles.profileBanner} style={{
-                ...(selectedUserForProfile.bannerUrl
-                  ? { backgroundImage: `url(${selectedUserForProfile.bannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-                  : getClass(selectedUserForProfile.className)
-                    ? { backgroundImage: `linear-gradient(180deg, transparent 45%, var(--veyra-dusk) 100%), url(/art/classes/${getClass(selectedUserForProfile.className)!.id}.webp)`, backgroundSize: 'cover', backgroundPosition: 'center 18%' }
-                    : { background: `linear-gradient(135deg, ${selectedUserForProfile.accentColor || '#6366f1'} 0%, #a855f7 100%)` })
-              }} />
-
-              {/* Avatar */}
-              <div className={styles.profileAvatarLarge} style={{
-                borderColor: 'var(--veyra-dusk)',
-                ...(selectedUserForProfile.avatarUrl ? { backgroundImage: `url(${selectedUserForProfile.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: selectedUserForProfile.accentColor || 'var(--accent)' })
-              }}>
-                {!selectedUserForProfile.avatarUrl && selectedUserForProfile.username.charAt(0).toUpperCase()}
-              </div>
-
-              {/* Profile Details Body */}
-              <div className={styles.profileBody}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className={styles.profileName} style={classNameColor(selectedUserForProfile.className) ? { color: classNameColor(selectedUserForProfile.className) } : undefined}>{selectedUserForProfile.username}</span>
-                  <ClassTag className={selectedUserForProfile.className} xp={selectedUserForProfile.xp} />
-                  {selectedUserForProfile.pronouns && <span className={styles.profilePronouns}>{selectedUserForProfile.pronouns}</span>}
-                </div>
-                
-                <div className={styles.profileTag}>@{selectedUserForProfile.username.toLowerCase()}</div>
-
-                {/* Custom Status */}
-                {selectedUserForProfile.customStatus && (
-                  <div className={styles.profileCustomStatus}>
-                    💭 {selectedUserForProfile.customStatus}
-                  </div>
+            <motion.div className={styles.profilePopupShell} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.94, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.94 }}>
+              <button className={styles.profileCloseBtn} onClick={() => setSelectedUserForProfile(null)} title="Close"><X size={16} /></button>
+              <ProfileCard profile={selectedUserForProfile} online={isUserOnline(selectedUserForProfile.id)}>
+                {selectedUserForProfile.id === user?.id && (
+                  <button className="btn-secondary" style={{ width: '100%', padding: '8px 0', fontSize: '0.85rem' }} onClick={() => { setSelectedUserForProfile(null); setSettingsTab('profile'); setShowSettings(true); }}>
+                    <Pencil size={14} /> Edit profile
+                  </button>
                 )}
-
-                {/* Badges List — Discord-style icon row */}
-                {selectedUserForProfile.badges && (
-                  <div className={styles.profileBadges}>
-                    {selectedUserForProfile.badges.split(',').filter(Boolean).map(bKey => {
-                      const b = BADGE_MAP[bKey.trim()];
-                      const Icon = BadgeIcons[bKey.trim()];
-                      if (!b || !Icon) return null;
-                      return (
-                        <div key={bKey} className={styles.profileBadge} title={b.label} style={{ background: b.bg }}>
-                          <Icon size={18} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-
-                <div className={styles.profileSection} style={{ marginTop: 12 }}>
-                  <div className={styles.profileSectionTitle}>About Me</div>
-                  <div className={styles.profileSectionContent}>{selectedUserForProfile.about || "Hey there! I'm using Arise. 🚀"}</div>
-                </div>
-
-                <div className={styles.profileSection}>
-                  <div className={styles.profileSectionTitle}>Status</div>
-                  <div className={styles.profileSectionContent}>{isUserOnline(selectedUserForProfile.id) ? '🟢 Online Now' : '⚫ Offline'}</div>
-                </div>
-
                 {selectedUserForProfile.id !== user?.id && (
                   <div className={styles.profileActions} style={{ marginTop: 12, display: 'flex', gap: 8, flexDirection: 'column' }}>
                     <div style={{ display: 'flex', gap: 8 }}>
@@ -3586,7 +3436,7 @@ export default function AppPage() {
                     )}
                   </div>
                 )}
-              </div>
+              </ProfileCard>
             </motion.div>
           </motion.div>
         )}

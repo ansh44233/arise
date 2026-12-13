@@ -4,5 +4,7 @@ export const messageUserSelect = {
   username: true,
   avatarUrl: true,
   className: true,
+  displayName: true,
+  profileFrame: true,
   xp: true,
 } as const;

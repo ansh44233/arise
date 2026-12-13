@@ -3192,3 +3192,8 @@
 .voiceTileSpeaking { border-color: var(--aura) !important; box-shadow: 0 0 0 2px var(--aura), 0 0 26px var(--aura-glow); }
 .voiceTileAvatar { border: 3px solid color-mix(in srgb, var(--aura) 70%, #000); }
 .profileSection + .profileSection { margin-top: 12px; }
+
+/* Profile popout shell (card lives in components/profile) */
+.profilePopupShell { position: relative; max-height: 94vh; overflow-y: auto; padding: 20px; }
+.profilePopupShell .profileCloseBtn { z-index: 10; top: 2px; right: 2px; background: rgba(5, 7, 20, 0.85); border: 1px solid var(--border-strong); }
+.settingsContentWide { max-width: 1080px; }

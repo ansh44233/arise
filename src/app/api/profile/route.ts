@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
+import { validateProfileUpdate } from '@/lib/profileStyle';
+import { levelFromXp } from '@/lib/progression';
 
 /** Auto-compute badges for a user based on real data */
 async function computeBadges(userId: string, createdAt: Date): Promise<string> {
@@ -60,6 +62,12 @@ const userSelect = {
   customStatus: true,
   pronouns: true,
   accentColor: true,
+  accentColor2: true,
+  displayName: true,
+  profileFrame: true,
+  profileEffect: true,
+  profileTitle: true,
+  bannerPreset: true,
   className: true,
   xp: true,
   createdAt: true,
@@ -80,19 +88,20 @@ export async function GET(req: Request) {
 
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 
-    // Auto-compute badges (non-blocking — don't fail if it errors)
+    // Badges are computed for the profile being viewed and saved only for the viewer's own profile
     let badges = user.badges || '';
     try {
-      const computed = await computeBadges(auth.userId, user.createdAt);
+      const computed = await computeBadges(user.id, user.createdAt);
       if (computed !== badges) {
-        await prisma.user.update({ where: { id: auth.userId }, data: { badges: computed } });
+        if (user.id === auth.userId) await prisma.user.update({ where: { id: user.id }, data: { badges: computed } });
         badges = computed;
       }
     } catch (e) {
       console.error('Badge update skipped:', e);
     }
 
-    return NextResponse.json({ ...user, badges });
+    const isSelf = user.id === auth.userId;
+    return NextResponse.json({ ...user, email: isSelf ? user.email : '', badges });
   } catch (error) {
     console.error('Fetch profile error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -104,19 +113,19 @@ export async function PUT(req: Request) {
     const auth = await getAuthenticatedUser(req);
     if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const body = await req.json();
-    const { avatarUrl, bannerUrl, about, customStatus, pronouns, accentColor } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+
+    let data;
+    try {
+      data = validateProfileUpdate(body, levelFromXp(auth.user.xp));
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+    }
 
     const updatedUser = await prisma.user.update({
       where: { id: auth.userId },
-      data: {
-        ...(avatarUrl !== undefined && { avatarUrl }),
-        ...(bannerUrl !== undefined && { bannerUrl }),
-        ...(about !== undefined && { about }),
-        ...(customStatus !== undefined && { customStatus }),
-        ...(pronouns !== undefined && { pronouns }),
-        ...(accentColor !== undefined && { accentColor }),
-      },
+      data,
       select: userSelect,
     });
 
@@ -133,8 +142,8 @@ export async function PUT(req: Request) {
     }
 
     return NextResponse.json({ ...updatedUser, badges });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Update profile error:', error);
-    return NextResponse.json({ error: error?.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

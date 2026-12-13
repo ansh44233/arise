@@ -14,6 +14,8 @@ const userSelect = {
   pronouns: true,
   accentColor: true,
   className: true,
+  displayName: true,
+  profileFrame: true,
   xp: true,
 };
 

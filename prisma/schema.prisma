@@ -19,6 +19,13 @@ model User {
   customStatus String?
   pronouns     String?
   accentColor  String?  @default("#6366f1")
+  // Profile look (see src/lib/profileStyle.ts)
+  displayName   String?
+  accentColor2  String?
+  profileFrame  String?
+  profileEffect String?
+  profileTitle  String?
+  bannerPreset  String?
   // World layer: class, XP and onboarding (see src/lib/classes.ts, src/lib/progression.ts)
   className    String?
   xp           Int       @default(0)
