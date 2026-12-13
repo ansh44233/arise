@@ -147,3 +147,5 @@
 }
 .pwForm input:focus { outline: none; border-color: var(--veyra-gilt); }
 .primaryBtn:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+.rowLabelBig { font-weight: 700; font-size: 0.95rem; }
+.range { flex: 1; accent-color: var(--veyra-gilt); height: 28px; }

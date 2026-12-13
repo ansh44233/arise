@@ -24,6 +24,8 @@ import ProfileEditor from '@/components/profile/ProfileEditor';
 import SettingsShell from '@/components/settings/SettingsShell';
 import AccountPanel from '@/components/settings/AccountPanel';
 import AppearancePanel, { applyAppearance } from '@/components/settings/AppearancePanel';
+import SoundsPanel from '@/components/settings/SoundsPanel';
+import { playSound, startLoop, stopLoop, unlockSounds } from '@/lib/sfx';
 import { levelFromXp, levelProgress, xpForLevel } from '@/lib/progression';
 
 /* ─── Types ─────────────────────────────────────────────── */
@@ -122,31 +124,6 @@ const STICKERS = ['🐶','🐱','🐭','🐹','🦊','🐻','🐼','🐨','🐯'
 
 let socket: Socket | null = null;
 
-function playNotificationSound(type: 'message' | 'mention' = 'message') {
-  try {
-    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-
-    osc.type = 'sine';
-    if (type === 'mention') {
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1320, audioCtx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.28);
-    } else {
-      osc.frequency.setValueAtTime(523.25, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(659.25, audioCtx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.18);
-    }
-
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.3);
-  } catch {}
-}
 
 function AriseStartupScreen() {
   const [loadingTextIndex, setLoadingTextIndex] = useState(0);
@@ -508,48 +485,13 @@ export default function AppPage() {
 
   const ringtoneIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const startRingtone = useCallback(() => {
-    if (ringtoneIntervalRef.current) clearInterval(ringtoneIntervalRef.current);
-    try {
-      const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) return;
-      const ctx = new AudioContextClass();
-      
-      const playTone = () => {
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        const osc1 = ctx.createOscillator();
-        const osc2 = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc1.type = 'sine';
-        osc2.type = 'sine';
-        osc1.frequency.setValueAtTime(440, ctx.currentTime);
-        osc2.frequency.setValueAtTime(480, ctx.currentTime);
-        gain.gain.setValueAtTime(0.15, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
-        osc1.connect(gain);
-        osc2.connect(gain);
-        gain.connect(ctx.destination);
-        osc1.start();
-        osc2.start();
-        osc1.stop(ctx.currentTime + 1.2);
-        osc2.stop(ctx.currentTime + 1.2);
-      };
-
-      playTone();
-      ringtoneIntervalRef.current = setInterval(playTone, 2500);
-    } catch { /* ignore */ }
-  }, []);
-
-  const stopRingtone = useCallback(() => {
-    if (ringtoneIntervalRef.current) {
-      clearInterval(ringtoneIntervalRef.current);
-      ringtoneIntervalRef.current = null;
-    }
-  }, []);
+  const startRingtone = useCallback(() => { startLoop('callIncoming'); }, []);
+  const stopRingtone = useCallback(() => { stopLoop(); }, []);
 
   // Global mobile/desktop audio unlock for strict autoplay policies & typing
   useEffect(() => {
     const unlockAudio = () => {
+      unlockSounds();
       audioContextsRef.current.forEach(ctx => {
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       });
@@ -864,7 +806,7 @@ export default function AppPage() {
         setUnread(u => ({ ...u, [cid]: { count: (u[cid]?.count || 0) + 1, mention: Boolean(u[cid]?.mention) || isMention } }));
       }
       if (msgUserId !== user.id && notificationsEnabled && (inView || isMention)) {
-        playNotificationSound(isMention ? 'mention' : 'message');
+        playSound(isMention ? 'mention' : 'message');
       }
     });
 
@@ -894,7 +836,7 @@ export default function AppPage() {
         return cur;
       });
       if (user && data.message.senderId !== user.id && notificationsEnabled) {
-        playNotificationSound('mention');
+        playSound('dm');
       }
     });
 
@@ -902,10 +844,11 @@ export default function AppPage() {
       fetchFriendsRef.current();
       const who = friendship?.sender?.displayName || friendship?.sender?.username;
       showToast(who ? `${who} sent you a friend request` : 'New friend request');
+      playSound('friendRequest');
     });
     socket.on('friend-request-updated', ({ action }: { action?: string }) => {
       fetchFriendsRef.current();
-      if (action === 'ACCEPT') showToast('A friend request was accepted');
+      if (action === 'ACCEPT') { showToast('A friend request was accepted'); playSound('friendAccepted'); }
     });
 
     socket.on('profile-updated', ({ user: updated }: { user: User }) => {
@@ -993,6 +936,8 @@ export default function AppPage() {
     });
 
     socket.on('dm-call-answered', async ({ answer, fromSocketId }: { answer: RTCSessionDescriptionInit; fromSocketId?: string }) => {
+      stopLoop('callOutgoing');
+      playSound('callConnect');
       if (fromSocketId) {
         callPeerSocketIdRef.current = fromSocketId;
         setActiveCall(prev => prev ? { ...prev, peerSocketId: fromSocketId } : null);
@@ -1024,7 +969,7 @@ export default function AppPage() {
       }
     });
 
-    socket.on('dm-call-rejected', () => { stopRingtone(); endCall(); alert('Call was declined.'); });
+    socket.on('dm-call-rejected', () => { stopRingtone(); endCall(); showToast('Call was declined.'); });
     socket.on('dm-call-ended', () => { stopRingtone(); endCall(); });
 
     return () => { socket?.disconnect(); };
@@ -1466,6 +1411,7 @@ export default function AppPage() {
 
       setCallStatus('calling');
       setCallDuration(0);
+      startLoop('callOutgoing');
       setActiveCall({ targetUser, type });
     } catch (err) {
       console.error('Call error:', err);
@@ -1475,6 +1421,7 @@ export default function AppPage() {
 
   const answerCall = async () => {
     stopRingtone();
+    playSound('callConnect');
     if (!incomingCall || !socket || !user) return;
     try {
       callPeerSocketIdRef.current = incomingCall.fromSocketId;
@@ -1572,6 +1519,7 @@ export default function AppPage() {
 
   const endCall = () => {
     stopRingtone();
+    if (callPcRef.current) playSound('callEnd');
     if (callPeerSocketIdRef.current && socket) {
       socket.emit('dm-call-end', { toSocketId: callPeerSocketIdRef.current, toUserId: activeCall?.targetUser.id });
     }
@@ -2077,6 +2025,34 @@ export default function AppPage() {
       setCreateChannelError('Network error. Check your connection and try again.');
     }
   };
+
+  // ── Sound effects for voice state, people joining, Go Live and level ups ──
+  const sfxInVoice = Boolean(activeVoiceChannelId);
+  const sfxMuted = lkActive ? !lk.local.micOn : isMuted;
+  const sfxDeaf = lkActive ? lk.local.deafened : isDeafened;
+  const sfxLive = lkActive ? lk.local.screenOn : isScreenSharing;
+  const sfxLevel = levelFromXp(user?.xp ?? 0);
+  const sfxPeers = activeVoiceChannelId ? (voiceChannelUsersMap[activeVoiceChannelId] || []).map(v => v.userId).filter(id => id !== user?.id).sort().join(',') : '';
+  const sfxPrev = useRef({ inVoice: false, muted: false, deaf: false, live: false, level: 0, peers: '', channel: '' as string | null });
+  useEffect(() => {
+    const p = sfxPrev.current;
+    const sameRoom = p.inVoice && sfxInVoice && p.channel === activeVoiceChannelId;
+    if (!p.inVoice && sfxInVoice) playSound('voiceJoin');
+    else if (p.inVoice && !sfxInVoice) playSound('voiceLeave');
+    else if (sameRoom) {
+      if (p.deaf !== sfxDeaf) playSound(sfxDeaf ? 'deafen' : 'undeafen');
+      else if (p.muted !== sfxMuted) playSound(sfxMuted ? 'mute' : 'unmute');
+      if (p.live !== sfxLive) playSound(sfxLive ? 'streamStart' : 'streamStop');
+      if (p.peers !== sfxPeers) {
+        const before = new Set(p.peers ? p.peers.split(',') : []);
+        const after = new Set(sfxPeers ? sfxPeers.split(',') : []);
+        if ([...after].some(id => !before.has(id))) playSound('userJoin');
+        else if ([...before].some(id => !after.has(id))) playSound('userLeave');
+      }
+    }
+    if (p.level && sfxLevel > p.level) { playSound('levelUp'); showToast(`Level up! You reached level ${sfxLevel}.`); }
+    sfxPrev.current = { inVoice: sfxInVoice, muted: sfxMuted, deaf: sfxDeaf, live: sfxLive, level: sfxLevel, peers: sfxPeers, channel: activeVoiceChannelId };
+  }, [sfxInVoice, sfxMuted, sfxDeaf, sfxLive, sfxLevel, sfxPeers, activeVoiceChannelId]);
 
   // Esc closes the top-most dialog or menu.
   useEffect(() => {
@@ -3254,6 +3230,7 @@ export default function AppPage() {
             { label: 'App', items: [
               { id: 'appearance', label: 'Appearance', icon: <Palette size={16} /> },
               { id: 'voice', label: 'Voice & Video', icon: <Mic size={16} /> },
+              { id: 'sounds', label: 'Sounds', icon: <Volume2 size={16} /> },
               { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
             ] },
             { label: 'Arise', items: [
@@ -3273,6 +3250,7 @@ export default function AppPage() {
               )}
 
               {settingsTab === 'appearance' && <AppearancePanel />}
+              {settingsTab === 'sounds' && <SoundsPanel />}
 
               {settingsTab === 'voice' && (
                 <>
