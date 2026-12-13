@@ -2,6 +2,7 @@ const { createServer } = require('http');
 const { parse } = require('url');
 const next = require('next');
 const { Server } = require('socket.io');
+const lkProxy = require('./livekit-proxy');
 
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = '0.0.0.0';
@@ -11,9 +12,17 @@ const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 
 app.prepare().then(() => {
+  const useLkProxy = lkProxy.enabled();
   const server = createServer((req, res) => {
+    if (useLkProxy && lkProxy.matches(req.url)) return lkProxy.proxyHttp(req, res);
     const parsedUrl = parse(req.url, true);
     handle(req, res, parsedUrl);
+  });
+
+  // WebSocket upgrades: /lk goes to LiveKit, /socket.io is handled by socket.io below.
+  server.on('upgrade', (req, socket, head) => {
+    if (useLkProxy && lkProxy.matches(req.url)) return lkProxy.proxyUpgrade(req, socket, head);
+    if (!dev && !(req.url || '').startsWith('/socket.io')) socket.destroy();
   });
 
   const io = new Server(server, {
@@ -21,6 +30,8 @@ app.prepare().then(() => {
     pingTimeout: 10000,
     pingInterval: 5000,
     transports: ['websocket', 'polling'],
+    // Leave other upgrade requests (the /lk voice proxy) alone instead of closing them.
+    destroyUpgrade: false,
   });
 
   // socket.id -> { userId, username, avatarUrl }

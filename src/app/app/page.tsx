@@ -16,6 +16,7 @@ import MessageContent from '@/components/chat/MessageContent';
 import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
 import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
+import { resolveLivekitUrl } from '@/lib/voice/livekitEnv';
 import { getClass } from '@/lib/classes';
 import ProfileCard from '@/components/profile/ProfileCard';
 import ProfileEditor from '@/components/profile/ProfileEditor';
@@ -1104,7 +1105,7 @@ export default function AppPage() {
         const res = await fetch(`/api/voice/token?channelId=${encodeURIComponent(channel.id)}`, { headers: { Authorization: `Bearer ${token}` } });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.token) throw new Error(data.error || 'Could not get a voice pass');
-        await lk.join({ url: data.url || voiceProviderUrlRef.current, token: data.token, channelId: channel.id, inputDeviceId: selectedInputDevice || undefined });
+        await lk.join({ url: resolveLivekitUrl(data.url || voiceProviderUrlRef.current), token: data.token, channelId: channel.id, inputDeviceId: selectedInputDevice || undefined });
         setActiveVoiceChannelId(channel.id);
         setActiveChannel(channel);
         setIsHome(false);
@@ -3090,6 +3091,7 @@ export default function AppPage() {
                 <button className={`${styles.settingsItem} ${settingsTab === 'notifications' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('notifications')}>Notifications</button>
                 <div className={styles.settingsDivider} />
                 <div className={styles.settingsCategory}>Arise Info</div>
+                <button className={`${styles.settingsItem}`} onClick={() => { window.open('/download', '_blank'); }}>Get the app</button>
                 <button className={`${styles.settingsItem}`} onClick={() => { alert('Arise v1.0.0 — Built with love 💜'); }}>About Arise</button>
                 <div className={styles.settingsDivider} />
                 <button className={`${styles.settingsItem} ${styles.settingsItemDanger}`} onClick={handleLogout}><LogOut size={14} style={{ display: 'inline', marginRight: 6 }} />Log Out</button>

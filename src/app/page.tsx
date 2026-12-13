@@ -28,6 +28,7 @@ export default function Home() {
           <span>Arise</span>
         </Link>
         <div className={styles.navLinks}>
+          <Link href="/download">Get the app</Link>
           <Link href="/login">Sign in</Link>
           <Link href="/welcome" className={styles.navCta}>Begin your story</Link>
         </div>
@@ -77,6 +78,7 @@ export default function Home() {
         <div>
           <Link href="/login">Sign in</Link>
           <Link href="/welcome">Create an account</Link>
+          <Link href="/download">Get the app</Link>
           <a href="https://github.com/ansh44233/arise" target="_blank" rel="noreferrer">Source code</a>
         </div>
       </footer>

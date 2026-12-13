@@ -1,0 +1,33 @@
+.page {
+  height: 100vh;
+  overflow-y: auto;
+  color: var(--veyra-starlight);
+  background: radial-gradient(ellipse 55% 45% at 50% 20%, rgba(123, 108, 255, 0.18), transparent 70%), var(--veyra-abyss);
+  padding-bottom: 48px;
+}
+.nav { display: flex; justify-content: space-between; align-items: center; padding: 16px clamp(20px, 5vw, 64px); border-bottom: 1px solid var(--veyra-gilt-soft); }
+.brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-title); font-weight: 700; font-size: 1.2rem; letter-spacing: 0.05em; }
+.brand img { border-radius: 8px; }
+.navLink { color: var(--veyra-mist); font-weight: 600; }
+.navLink:hover { color: var(--veyra-starlight); }
+.hero { max-width: 640px; margin: 0 auto; padding: 56px 20px 32px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.icon { border-radius: 26px; box-shadow: 0 0 0 1px var(--veyra-gilt-soft), 0 20px 50px rgba(123, 108, 255, 0.35); }
+.hero h1 { font-family: var(--font-title); font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.15; }
+.hero p { color: var(--veyra-mist); line-height: 1.65; max-width: 48ch; }
+.install {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 14px 28px; border-radius: 12px; border: 0; cursor: pointer;
+  font: inherit; font-weight: 800; font-size: 1.05rem;
+  color: #1a1407; background: linear-gradient(180deg, #f6dea6, var(--veyra-gilt));
+  box-shadow: 0 10px 30px rgba(217, 181, 106, 0.3);
+}
+.done { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 12px; background: rgba(61, 220, 151, 0.12); color: var(--green); font-weight: 700; }
+.manual { font-size: 0.92rem; }
+.grid { max-width: 1000px; margin: 0 auto; padding: 0 20px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.card { padding: 18px; border-radius: 14px; background: rgba(18, 23, 52, 0.8); border: 1px solid var(--border); }
+.cardMine { border-color: var(--veyra-gilt-soft); box-shadow: 0 0 24px rgba(217, 181, 106, 0.12); }
+.card h2 { display: flex; align-items: center; gap: 8px; font-family: var(--font-body); font-size: 1rem; font-weight: 800; margin-bottom: 10px; flex-wrap: wrap; }
+.mine { font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #1a1407; background: var(--veyra-gilt); }
+.card ol { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--veyra-mist); line-height: 1.5; font-size: 0.9rem; }
+.soon { text-align: center; color: var(--text-muted); margin-top: 28px; font-size: 0.88rem; }
+@media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
