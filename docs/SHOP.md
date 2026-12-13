@@ -12,7 +12,7 @@
 ### Taking payments with Razorpay (no monthly fee, they take a small cut per payment)
 1. Sign up at https://dashboard.razorpay.com and finish KYC (PAN + bank account).
 2. Settings > API Keys > Generate Key. Start with **Test mode** keys to try it.
-3. On the VPS add to `/opt/arise/.env` (type them yourself, never paste them in chat):
+3. On the VPS add to `/opt/arise/app/.env` (type them yourself, never paste them in chat):
    ```
    RAZORPAY_KEY_ID=rzp_live_xxx
    RAZORPAY_KEY_SECRET=xxx
@@ -25,7 +25,7 @@ Razorpay needs a website with HTTPS and a policy page for live mode, so switch t
 Set a long random `ADMIN_KEY` in `.env` (16+ characters), restart, then on the VPS:
 ```
 curl -X POST http://127.0.0.1:3100/api/premium/grant \
-  -H "x-admin-key: $(grep ^ADMIN_KEY /opt/arise/.env | cut -d= -f2)" \
+  -H "x-admin-key: $(grep ^ADMIN_KEY /opt/arise/app/.env | cut -d= -f2)" \
   -H 'content-type: application/json' \
   -d '{"username":"their_username","plan":"MONTH","note":"UPI ref 1234"}'
 ```
