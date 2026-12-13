@@ -6,6 +6,7 @@ import { ChevronRight, SkipForward, Volume2, VolumeX } from 'lucide-react';
 import { CLASSES, type WorldClass } from '@/lib/classes';
 import ClassCharacter from '@/components/world/ClassCharacter';
 import StoryCanvas from './StoryCanvas';
+import SceneFx from './SceneFx';
 import { STORY } from './story';
 import { Narrator } from './narrator';
 import { Ambience } from './ambience';
@@ -172,8 +173,9 @@ export default function WelcomePage() {
       {/* Optional pro art: public/art/story/scene-<n>.webp|png|jpg, shown with a slow camera move. */}
       {phase === 'story' && !videos && stillExt && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img key={scene} className={styles.sceneStill} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
+        <img key={scene} className={`${styles.sceneStill} ${styles[`move${scene % 3}`]}`} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
       )}
+      {phase === 'story' && (videos || stillExt) && <SceneFx scene={scene} />}
 
       {phase === 'story' && scene === 2 && !stillExt && !videos && (
         <div className={styles.cast} aria-hidden="true">
@@ -234,8 +236,15 @@ export default function WelcomePage() {
                 className={`${styles.card} ${picked?.id === c.id ? styles.cardPicked : ''}`}
                 style={{ background: c.gradient, ['--glow' as string]: c.glow, ['--accent' as string]: c.color, animationDelay: `${i * 0.08}s` }}
                 onClick={() => pick(c)}
+                onMouseMove={e => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.style.setProperty('--ry', `${((e.clientX - r.left) / r.width - 0.5) * 14}deg`);
+                  e.currentTarget.style.setProperty('--rx', `${-((e.clientY - r.top) / r.height - 0.5) * 14}deg`);
+                }}
+                onMouseLeave={e => { e.currentTarget.style.setProperty('--rx', '0deg'); e.currentTarget.style.setProperty('--ry', '0deg'); }}
                 aria-pressed={picked?.id === c.id}
               >
+                <span className={styles.motes} aria-hidden="true">{[0, 1, 2, 3, 4, 5].map(k => <i key={k} />)}</span>
                 <span className={styles.portrait}><ClassCharacter id={c.id} size={120} active={picked?.id === c.id} fill /></span>
                 <span className={styles.cardName}>{c.name}</span>
                 <span className={styles.cardTag}>{c.tagline}</span>

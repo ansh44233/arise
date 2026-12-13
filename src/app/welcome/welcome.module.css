@@ -109,7 +109,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 2;
+  z-index: 3;
   padding: 18vh 8vw 10vh;
   background: linear-gradient(to bottom, rgba(3, 4, 12, 0) 0%, rgba(3, 4, 12, 0.75) 45%, rgba(3, 4, 12, 0.9) 100%);
   text-align: center;
@@ -186,12 +186,54 @@
   cursor: pointer;
   overflow: hidden;
   transition: transform 0.25s, box-shadow 0.25s, border-color 0.25s;
-  animation: rise 0.9s ease both;
+  animation: cardIn 0.9s ease both; /* uses `translate`, so the tilt `transform` keeps working */
 }
-.card:hover { transform: translateY(-4px); box-shadow: 0 10px 40px var(--glow); }
+.card { transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); }
+.card:hover { transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px); box-shadow: 0 10px 40px var(--glow); }
+/* Light sweep across the card art. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: -40% -60%;
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.22) 50%, transparent 60%);
+  transform: translateX(-60%);
+  animation: shine 6s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+.card:nth-child(2)::before { animation-delay: 1s; }
+.card:nth-child(3)::before { animation-delay: 2s; }
+.card:nth-child(4)::before { animation-delay: 3s; }
+.card:nth-child(5)::before { animation-delay: 4s; }
+.card:nth-child(6)::before { animation-delay: 5s; }
+/* Glowing motes rising through each card, in the class colour. */
+.motes { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; border-radius: inherit; }
+.motes i {
+  position: absolute;
+  bottom: -10px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent), 0 0 20px var(--glow);
+  animation: moteRise 5s linear infinite;
+}
+.motes i:nth-child(1) { left: 12%; animation-delay: 0s; }
+.motes i:nth-child(2) { left: 30%; animation-delay: -1.7s; animation-duration: 6s; }
+.motes i:nth-child(3) { left: 50%; animation-delay: -3.1s; width: 3px; height: 3px; }
+.motes i:nth-child(4) { left: 68%; animation-delay: -0.9s; animation-duration: 7s; }
+.motes i:nth-child(5) { left: 84%; animation-delay: -2.4s; width: 4px; height: 4px; }
+.motes i:nth-child(6) { left: 42%; animation-delay: -4.2s; animation-duration: 5.5s; }
+@keyframes moteRise {
+  0% { transform: translate(0, 0); opacity: 0; }
+  15% { opacity: 1; }
+  50% { transform: translate(8px, -150px); }
+  100% { transform: translate(-6px, -320px); opacity: 0; }
+}
+@keyframes shine { 0%, 70% { transform: translateX(-60%); } 100% { transform: translateX(60%); } }
 .cardPicked {
   border-color: var(--accent);
-  transform: translateY(-6px) scale(1.03);
+  transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-6px) scale(1.03);
   box-shadow: 0 0 0 2px var(--accent), 0 14px 50px var(--glow);
 }
 
@@ -212,7 +254,7 @@
   pointer-events: none;
   z-index: 0;
 }
-.cardName, .cardTag, .cardShard { position: relative; z-index: 1; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+.cardName, .cardTag, .cardShard { position: relative; z-index: 2; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
 .cardName { font-size: 19px; font-weight: 700; letter-spacing: 0.04em; }
 .cardTag { font-size: 12.5px; opacity: 0.85; line-height: 1.35; }
 .cardShard { margin-top: auto; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; opacity: 0.55; }
@@ -231,6 +273,7 @@
 .error { color: #ff8a8a; font-size: 14px; }
 .detail .primary { animation: none; }
 
+@keyframes cardIn { from { opacity: 0; translate: 0 14px; } to { opacity: 1; translate: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes lineIn {
@@ -241,6 +284,7 @@
 @media (prefers-reduced-motion: reduce) {
   .line, .card, .gateTitle, .gateSub, .primary, .textButton, .chooseTitle, .chooseSub { animation-duration: 0.01s; animation-delay: 0s !important; }
   .card:hover, .cardPicked, .primary:hover { transform: none; }
+  .card::before, .motes i, .sceneStill { animation: none; }
 }
 
 .sceneVideo {
@@ -294,7 +338,12 @@
   height: 100%;
   object-fit: cover;
   z-index: 0;
-  animation: fadeIn 1.4s ease both, kenBurns 14s ease-out both;
+  animation: fadeIn 1.4s ease both, kenBurns 16s ease-in-out infinite alternate, breatheLight 5s ease-in-out infinite;
 }
-@keyframes kenBurns { from { transform: scale(1.12) translate(1.5%, 1%); } to { transform: scale(1) translate(0, 0); } }
+/* Three camera moves so consecutive scenes don't all move the same way. */
+.move0 { --from: scale(1.15) translate(2%, 1.5%); --to: scale(1.02) translate(-1%, 0); }
+.move1 { --from: scale(1.05) translate(-2%, 0); --to: scale(1.16) translate(1.5%, -1%); }
+.move2 { --from: scale(1.18) translate(0, -2%); --to: scale(1.04) translate(0, 1%); }
+@keyframes kenBurns { from { transform: var(--from, scale(1.12)); } to { transform: var(--to, scale(1)); } }
+@keyframes breatheLight { 0%, 100% { filter: brightness(1) saturate(1); } 50% { filter: brightness(1.12) saturate(1.15); } }
 @media (prefers-reduced-motion: reduce) { .sceneStill { animation: fadeIn 0.01s both; } }
