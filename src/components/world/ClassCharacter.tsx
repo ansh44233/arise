@@ -8,23 +8,30 @@ import styles from './ClassCharacter.module.css';
  * Animated 2D character for a class. Drawn in SVG so it ships with no image files.
  * Drop a professional illustration at public/art/classes/<id>.webp and it is used instead.
  */
-export default function ClassCharacter({ id, size = 180, active = false }: { id: ClassId; size?: number; active?: boolean }) {
+/** `fill`: when pro art exists, stretch it over the nearest positioned parent (used by the class cards). */
+export default function ClassCharacter({ id, size = 180, active = false, fill = false }: { id: ClassId; size?: number; active?: boolean; fill?: boolean }) {
   const [art, setArt] = useState<string | null>(null);
   const p = useId().replace(/:/g, '') + '-';
 
   useEffect(() => {
     let alive = true;
-    const src = `/art/classes/${id}.webp`;
-    const img = new Image();
-    img.onload = () => { if (alive) setArt(src); };
-    img.src = src;
+    // First file found wins: webp, then png, then jpg.
+    const tryNext = (exts: string[]) => {
+      if (!exts.length) return;
+      const src = `/art/classes/${id}.${exts[0]}`;
+      const img = new Image();
+      img.onload = () => { if (alive) setArt(src); };
+      img.onerror = () => { if (alive) tryNext(exts.slice(1)); };
+      img.src = src;
+    };
+    tryNext(['webp', 'png', 'jpg']);
     return () => { alive = false; };
   }, [id]);
 
   const cls = `${styles.char} ${active ? styles.active : ''}`;
   if (art) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={art} alt="" width={size} height={size * 1.3} className={cls} style={{ objectFit: 'contain' }} />;
+    return <img src={art} alt="" width={size} height={size * 1.3} className={`${cls} ${fill ? styles.artFill : styles.artImage}`} />;
   }
   const Art = ART[id];
   return (

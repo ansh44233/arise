@@ -200,9 +200,19 @@
   place-items: end center;
   height: 160px;
   margin: -6px 0 4px;
-  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.5));
 }
+/* Not on .portrait itself: a filter there would trap the full-card art inside the portrait box. */
+.portrait > svg { filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.5)); }
 
+.card::after {
+  content: '';
+  position: absolute;
+  inset: 45% 0 0 0;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.8));
+  pointer-events: none;
+  z-index: 0;
+}
+.cardName, .cardTag, .cardShard { position: relative; z-index: 1; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
 .cardName { font-size: 19px; font-weight: 700; letter-spacing: 0.04em; }
 .cardTag { font-size: 12.5px; opacity: 0.85; line-height: 1.35; }
 .cardShard { margin-top: auto; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; opacity: 0.55; }
@@ -276,3 +286,15 @@
   to { opacity: 1; transform: none; filter: drop-shadow(0 0 18px var(--glow)) brightness(1); }
 }
 @media (max-width: 700px) { .cast { top: 8vh; } .castMember { transform-origin: top; } }
+
+.sceneStill {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  animation: fadeIn 1.4s ease both, kenBurns 14s ease-out both;
+}
+@keyframes kenBurns { from { transform: scale(1.12) translate(1.5%, 1%); } to { transform: scale(1) translate(0, 0); } }
+@media (prefers-reduced-motion: reduce) { .sceneStill { animation: fadeIn 0.01s both; } }

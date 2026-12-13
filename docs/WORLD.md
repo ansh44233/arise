@@ -7,5 +7,5 @@
 - **XP:** `src/lib/progression.ts`. 2 XP per chat message of 3+ words, 30 s cooldown, 100 XP a day from messages. Level `L` needs `36 × (L − 1)²` total XP.
 - **Tests:** `npm test` (needs Node 22.6+).
 - **Flow:** new visitors see the story and pick a class first; the class is kept in the browser and saved right after sign-up or sign-in.
-- **2D characters:** drawn in SVG (`src/components/world/ClassCharacter.tsx`). To use professional art, add `public/art/classes/<class>.webp` (e.g. `elf.webp`, transparent background, about 600×780).
-- **Animated story:** to replace a drawn scene with a pro animation, add `public/art/story/scene-1.mp4` … `scene-6.mp4` (muted loop, 1920×1080).
+- **2D characters:** drawn in SVG (`src/components/world/ClassCharacter.tsx`). To use professional art, add `public/art/classes/<class>.webp` (or `.png`/`.jpg`), portrait 2:3, e.g. 1024×1536. It fills the whole class card.
+- **Story art:** add `public/art/story/scene-1.webp` … `scene-6.webp` (or `.png`/`.jpg`, 16:9) for illustrated scenes with a slow camera move, or `scene-1.mp4` … `scene-6.mp4` for full animation (videos win if both exist).

@@ -1,5 +1,9 @@
 .char { display: block; overflow: visible; }
 .char * { transform-box: fill-box; }
+.artImage { object-fit: cover; object-position: top center; border-radius: 14px; animation: float 4.5s ease-in-out infinite; }
+.artFill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; border-radius: inherit; z-index: 0; transition: transform 0.6s ease; }
+.active.artFill { transform: scale(1.05); }
+.active.artImage { box-shadow: 0 0 30px rgba(255, 255, 255, 0.25); }
 
 .float { animation: float 4.5s ease-in-out infinite; }
 .breathe { transform-origin: 50% 100%; animation: breathe 3.6s ease-in-out infinite; }

@@ -27,11 +27,22 @@ export default function WelcomePage() {
   const ambience = useRef<Ambience | null>(null);
   const runId = useRef(0);
   const [videos, setVideos] = useState(false);
+  /** Extension of still scene images in public/art/story/, if any were added. */
+  const [stillExt, setStillExt] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/art/story/scene-1.mp4', { method: 'HEAD' })
-      .then(r => setVideos(r.ok && (r.headers.get('content-type') || '').startsWith('video')))
-      .catch(() => {});
+    const probe = async (path: string, type: string) => {
+      try {
+        const r = await fetch(path, { method: 'HEAD' });
+        return r.ok && (r.headers.get('content-type') || '').startsWith(type);
+      } catch { return false; }
+    };
+    (async () => {
+      if (await probe('/art/story/scene-1.mp4', 'video')) { setVideos(true); return; }
+      for (const ext of ['webp', 'png', 'jpg']) {
+        if (await probe(`/art/story/scene-1.${ext}`, 'image')) { setStillExt(ext); return; }
+      }
+    })();
   }, []);
 
   // Auth + "already chose a class" check. ?replay=1 lets people watch the story again.
@@ -158,7 +169,13 @@ export default function WelcomePage() {
         />
       )}
 
-      {phase === 'story' && scene === 2 && (
+      {/* Optional pro art: public/art/story/scene-<n>.webp|png|jpg, shown with a slow camera move. */}
+      {phase === 'story' && !videos && stillExt && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={scene} className={styles.sceneStill} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
+      )}
+
+      {phase === 'story' && scene === 2 && !stillExt && !videos && (
         <div className={styles.cast} aria-hidden="true">
           {CLASSES.map((c, i) => (
             <div key={c.id} className={styles.castMember} style={{ animationDelay: `${0.6 + i * 0.45}s`, ['--glow' as string]: c.glow }}>
@@ -219,7 +236,7 @@ export default function WelcomePage() {
                 onClick={() => pick(c)}
                 aria-pressed={picked?.id === c.id}
               >
-                <span className={styles.portrait}><ClassCharacter id={c.id} size={120} active={picked?.id === c.id} /></span>
+                <span className={styles.portrait}><ClassCharacter id={c.id} size={120} active={picked?.id === c.id} fill /></span>
                 <span className={styles.cardName}>{c.name}</span>
                 <span className={styles.cardTag}>{c.tagline}</span>
                 <span className={styles.cardShard}>{c.shard}</span>
