@@ -21,6 +21,8 @@ import { resolveLivekitUrl } from '@/lib/voice/livekitEnv';
 import { getClass } from '@/lib/classes';
 import ProfileCard from '@/components/profile/ProfileCard';
 import ProfileEditor from '@/components/profile/ProfileEditor';
+import { hasSeenStory } from '@/lib/pendingClass';
+import OpeningScreen from '@/components/world/OpeningScreen';
 import SettingsShell from '@/components/settings/SettingsShell';
 import AccountPanel from '@/components/settings/AccountPanel';
 import AppearancePanel, { applyAppearance } from '@/components/settings/AppearancePanel';
@@ -125,215 +127,6 @@ const STICKERS = ['🐶','🐱','🐭','🐹','🦊','🐻','🐼','🐨','🐯'
 let socket: Socket | null = null;
 
 
-function AriseStartupScreen() {
-  const [loadingTextIndex, setLoadingTextIndex] = useState(0);
-  const [progress, setProgress] = useState(0);
-
-  const LOADING_QUOTES = [
-    "Waking up Arise server nodes...",
-    "Connecting quantum voice pipelines...",
-    "Calibrating 512kbps HD audio engine...",
-    "Preparing 1080p 60fps screen share...",
-    "Entering sanctuary..."
-  ];
-
-  useEffect(() => {
-    const textInterval = setInterval(() => {
-      setLoadingTextIndex(i => (i + 1) % LOADING_QUOTES.length);
-    }, 600);
-
-    const progressInterval = setInterval(() => {
-      setProgress(p => {
-        if (p >= 100) {
-          clearInterval(progressInterval);
-          return 100;
-        }
-        return p + Math.floor(Math.random() * 18) + 6;
-      });
-    }, 100);
-
-    return () => {
-      clearInterval(textInterval);
-      clearInterval(progressInterval);
-    };
-  }, []);
-
-  return (
-    <motion.div
-      initial={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.06 }}
-      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 99999,
-        background: '#090a0f',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        userSelect: 'none',
-      }}
-    >
-      {/* Ambient background glow spheres */}
-      <motion.div
-        animate={{ scale: [1, 1.25, 1], opacity: [0.25, 0.45, 0.25] }}
-        transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut' }}
-        style={{
-          position: 'absolute',
-          width: 550,
-          height: 550,
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(99, 102, 241, 0.3) 0%, rgba(168, 85, 247, 0.12) 50%, transparent 70%)',
-          filter: 'blur(50px)',
-          pointerEvents: 'none',
-        }}
-      />
-      <motion.div
-        animate={{ scale: [1.25, 1, 1.25], opacity: [0.2, 0.4, 0.2] }}
-        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
-        style={{
-          position: 'absolute',
-          width: 450,
-          height: 450,
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(236, 72, 153, 0.25) 0%, rgba(99, 102, 241, 0.05) 50%, transparent 70%)',
-          filter: 'blur(60px)',
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Main Logo Container */}
-      <motion.div
-        initial={{ scale: 0.82, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 22,
-          position: 'relative',
-          zIndex: 2,
-        }}
-      >
-        {/* Animated Cyber Pulsing Crest */}
-        <div style={{ position: 'relative' }}>
-          <motion.div
-            animate={{ rotate: 360 }}
-            transition={{ duration: 7, repeat: Infinity, ease: 'linear' }}
-            style={{
-              position: 'absolute',
-              inset: -10,
-              borderRadius: '50%',
-              background: 'conic-gradient(from 0deg, #6366f1, #a855f7, #ec4899, #6366f1)',
-              padding: 2,
-              mask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-              WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
-              maskComposite: 'exclude',
-              WebkitMaskComposite: 'xor',
-              filter: 'drop-shadow(0 0 16px rgba(99, 102, 241, 0.7))',
-            }}
-          />
-          <motion.div
-            animate={{ scale: [1, 1.05, 1] }}
-            transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-            style={{
-              width: 90,
-              height: 90,
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 0 45px rgba(99, 102, 241, 0.6), inset 0 0 20px rgba(255,255,255,0.25)',
-              overflow: 'hidden',
-            }}
-          >
-            <img
-              src="/logo.png"
-              alt="Arise Logo"
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                borderRadius: '50%',
-              }}
-            />
-          </motion.div>
-        </div>
-
-        {/* Brand Name */}
-        <div style={{ textAlign: 'center' }}>
-          <h1 style={{
-            fontFamily: "'Outfit', sans-serif",
-            fontWeight: 800,
-            fontSize: '2.2rem',
-            letterSpacing: '0.08em',
-            background: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 50%, #6366f1 100%)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            margin: 0,
-            filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.5))'
-          }}>ARISE</h1>
-          <p style={{
-            fontSize: '0.72rem',
-            color: 'var(--text-muted)',
-            letterSpacing: '0.25em',
-            textTransform: 'uppercase',
-            marginTop: 4,
-            fontWeight: 600
-          }}>Next-Gen Sanctuary</p>
-        </div>
-
-        {/* Glowing Progress Bar */}
-        <div style={{
-          width: 240,
-          height: 4,
-          background: 'rgba(255,255,255,0.08)',
-          borderRadius: 10,
-          overflow: 'hidden',
-          position: 'relative',
-        }}>
-          <motion.div
-            style={{
-              height: '100%',
-              width: `${Math.min(progress, 100)}%`,
-              background: 'linear-gradient(90deg, #6366f1 0%, #a855f7 50%, #ec4899 100%)',
-              borderRadius: 10,
-              boxShadow: '0 0 12px rgba(99, 102, 241, 0.8)',
-              transition: 'width 0.12s ease-out',
-            }}
-          />
-        </div>
-
-        {/* Dynamic Rotating Quotes */}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={loadingTextIndex}
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5 }}
-            transition={{ duration: 0.22 }}
-            style={{
-              fontSize: '0.8rem',
-              fontWeight: 500,
-              color: 'var(--text-secondary)',
-              height: 20,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8
-            }}
-          >
-            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#57f287', boxShadow: '0 0 8px #57f287' }} />
-            {LOADING_QUOTES[loadingTextIndex]}
-          </motion.div>
-        </AnimatePresence>
-      </motion.div>
-    </motion.div>
-  );
-}
 
 /** CSS variables that tint the whole app in the player's class colour. */
 function auraStyle(className?: string | null): React.CSSProperties {
@@ -580,7 +373,7 @@ export default function AppPage() {
   useEffect(() => {
     const t = localStorage.getItem('token');
     const u = localStorage.getItem('user');
-    if (!t || !u) { router.push('/welcome'); return; }
+    if (!t || !u) { router.replace(hasSeenStory() ? '/login' : '/welcome'); return; }
     setToken(t);
     const pu = JSON.parse(u);
     setUser(pu);
@@ -2580,13 +2373,13 @@ export default function AppPage() {
 
   /* ─── JSX ────────────────────────────────────────────────── */
   if (!user) {
-    return <AriseStartupScreen />;
+    return <OpeningScreen />;
   }
 
   return (
     <>
       <AnimatePresence>
-        {isAppLoading && <AriseStartupScreen />}
+        {isAppLoading && <OpeningScreen />}
       </AnimatePresence>
       <div className={styles.appLayout} style={auraStyle(user.className)}>
       {/* Mobile Drawer Backdrop */}

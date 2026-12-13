@@ -12,7 +12,7 @@ import { Narrator } from './narrator';
 import { Ambience } from './ambience';
 import styles from './welcome.module.css';
 import Link from 'next/link';
-import { setPendingClass } from '@/lib/pendingClass';
+import { hasSeenStory, markStorySeen, setPendingClass } from '@/lib/pendingClass';
 
 type Phase = 'loading' | 'gate' | 'story' | 'choose';
 
@@ -30,6 +30,8 @@ export default function WelcomePage() {
   const [videos, setVideos] = useState(false);
   /** Extension of still scene images in public/art/story/, if any were added. */
   const [stillExt, setStillExt] = useState<string | null>(null);
+  /** Only people replaying the story (?replay=1) may skip it. */
+  const [canSkip, setCanSkip] = useState(false);
 
   useEffect(() => {
     const probe = async (path: string, type: string) => {
@@ -49,13 +51,20 @@ export default function WelcomePage() {
   // Auth + "already chose a class" check. ?replay=1 lets people watch the story again.
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (!token) { queueMicrotask(() => setPhase('gate')); return; } // new visitors watch the story first, then sign up
     const replay = new URLSearchParams(window.location.search).has('replay');
+    queueMicrotask(() => setCanSkip(replay));
+    // Seen it already on this device: straight to the class choice (signed in) or log in (signed out).
+    const afterStory = () => {
+      if (!token) { router.replace('/login'); return; }
+      setScene(STORY.length); setPhase('choose');
+    };
+    if (!token) { queueMicrotask(() => (hasSeenStory() && !replay ? afterStory() : setPhase('gate'))); return; } // new visitors watch the story first, then sign up
     fetch('/api/onboarding', { headers: { Authorization: `Bearer ${token}` } })
       .then(async r => {
         if (r.status === 401) { localStorage.removeItem('token'); setPhase('gate'); return; }
         const data = await r.json();
         if (data.onboarded && !replay) { router.replace('/app'); return; }
+        if (hasSeenStory() && !replay) { afterStory(); return; }
         setPhase('gate');
       })
       .catch(() => setPhase('gate'));
@@ -72,6 +81,7 @@ export default function WelcomePage() {
     narrator.current?.stop();
     setScene(STORY.length);
     setPhase('choose');
+    markStorySeen();
   }, []);
 
   /** Plays scenes from `from` to the end: text + narration, moving on when both the voice and the minimum time are done. */
@@ -197,7 +207,7 @@ export default function WelcomePage() {
           <button className={styles.primary} onClick={begin} autoFocus>
             Enter <ChevronRight size={18} />
           </button>
-          <button className={styles.textButton} onClick={goChoose}>Skip to choosing a class</button>
+          {canSkip && <button className={styles.textButton} onClick={goChoose}>Skip to choosing a class</button>}
         </div>
       )}
 
@@ -206,7 +216,7 @@ export default function WelcomePage() {
           <button className={styles.iconButton} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
-          {phase === 'story' && (
+          {phase === 'story' && canSkip && (
             <button className={styles.skip} onClick={goChoose}>
               Skip <SkipForward size={15} />
             </button>
@@ -215,7 +225,7 @@ export default function WelcomePage() {
       )}
 
       {phase === 'story' && story && (
-        <div className={styles.storyText} key={story.id} onClick={() => runStory(scene + 1)}>
+        <div className={styles.storyText} key={story.id} onClick={canSkip ? () => runStory(scene + 1) : undefined}>
           {story.lines.map((line, i) => (
             <p key={i} className={styles.line} style={{ animationDelay: `${0.5 + i * 1.6}s` }}>{line}</p>
           ))}

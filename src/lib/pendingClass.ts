@@ -42,3 +42,12 @@ export async function finishOnboarding(token: string, currentClass?: string | nu
     return '/welcome';
   }
 }
+
+/** The story plays once per device. After that, signed-out visitors go to log in instead. */
+const STORY_KEY = 'arise.storySeen';
+export function hasSeenStory(): boolean {
+  try { return localStorage.getItem(STORY_KEY) === '1'; } catch { return false; }
+}
+export function markStorySeen(): void {
+  try { localStorage.setItem(STORY_KEY, '1'); } catch { /* private mode */ }
+}
