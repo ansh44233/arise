@@ -104,3 +104,16 @@
 .link a:hover {
   text-decoration: underline;
 }
+
+/* Veyra */
+.authPage {
+  background:
+    radial-gradient(ellipse 50% 45% at 50% 30%, rgba(123, 108, 255, 0.16), transparent 70%),
+    var(--veyra-abyss) !important;
+}
+.authCard {
+  border: 1px solid var(--veyra-gilt-soft) !important;
+  background: linear-gradient(180deg, rgba(217, 181, 106, 0.05), transparent 30%), var(--veyra-dusk) !important;
+  box-shadow: 0 24px 60px rgba(3, 4, 14, 0.7) !important;
+}
+.authTitle { font-family: var(--font-title) !important; letter-spacing: 0.02em; }

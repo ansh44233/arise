@@ -16,6 +16,8 @@ import MessageContent from '@/components/chat/MessageContent';
 import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
 import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
+import { getClass } from '@/lib/classes';
+import { levelFromXp, levelProgress, xpForLevel } from '@/lib/progression';
 
 /* ─── Types ─────────────────────────────────────────────── */
 interface User {
@@ -340,6 +342,13 @@ function AriseStartupScreen() {
       </motion.div>
     </motion.div>
   );
+}
+
+/** CSS variables that tint the whole app in the player's class colour. */
+function auraStyle(className?: string | null): React.CSSProperties {
+  const cls = getClass(className);
+  if (!cls) return {};
+  return { ['--aura' as string]: cls.color, ['--aura-glow' as string]: cls.glow } as React.CSSProperties;
 }
 
 export default function AppPage() {
@@ -2442,7 +2451,7 @@ export default function AppPage() {
       <AnimatePresence>
         {isAppLoading && <AriseStartupScreen />}
       </AnimatePresence>
-      <div className={styles.appLayout}>
+      <div className={styles.appLayout} style={auraStyle(user.className)}>
       {/* Mobile Drawer Backdrop */}
       {mobileNavOpen && <div className={styles.mobileBackdrop} onClick={() => setMobileNavOpen(false)} />}
       {mobileMembersOpen && <div className={styles.mobileBackdrop} onClick={() => setMobileMembersOpen(false)} />}
@@ -2459,7 +2468,7 @@ export default function AppPage() {
           <div key={s.id} style={{ position: 'relative' }}>
             {activeServer?.id === s.id && <div className={styles.serverIndicator} />}
             <button className={`${styles.serverIcon} ${activeServer?.id === s.id ? styles.serverIconActive : ''}`} onClick={() => { setActiveServer(s); setIsHome(false); setActiveDmUser(null); }} title={s.name}>
-              {s.name.charAt(0).toUpperCase()}
+              <span className={styles.serverGlyph}>{s.name.charAt(0).toUpperCase()}</span>
             </button>
             {(s.channels || []).some(c => unread[c.id] && c.id !== activeChannel?.id) && activeServer?.id !== s.id && (
               <span className={(s.channels || []).some(c => unread[c.id]?.mention) ? styles.serverMentionDot : styles.serverUnreadDot} />
@@ -2625,28 +2634,45 @@ export default function AppPage() {
           </div>
         )}
 
-        {/* User Panel */}
-        <div className={styles.userPanel}>
-          <div className={styles.userPanelAvatar}
-            style={user.avatarUrl ? { backgroundImage: `url(${user.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
-            onClick={() => setSelectedUserForProfile(user)}>
-            {!user.avatarUrl && user.username.charAt(0).toUpperCase()}
-            <div className={styles.statusDot} />
-          </div>
-          <div className={styles.userPanelInfo} onClick={() => setSelectedUserForProfile(user)}>
-            <div className={styles.userPanelName} style={classNameColor(user.className) ? { color: classNameColor(user.className) } : undefined}>{user.username}</div>
-            <div className={styles.userPanelStatus}>{activeVoiceChannelId ? '🎤 In Voice' : 'Online'}</div>
-          </div>
-          <div className={styles.userPanelActions}>
-            <button className={styles.userPanelBtn} onClick={toggleMic} title={isMuted ? 'Unmute' : 'Mute'}>
-              {isMuted ? <MicOff size={16} style={{ color: '#ed4245' }} /> : <Mic size={16} />}
-            </button>
-            <button className={styles.userPanelBtn} onClick={toggleDeafen} title={isDeafened ? 'Undeafen' : 'Deafen'}>
-              <Headphones size={16} style={isDeafened ? { color: '#ed4245' } : {}} />
-            </button>
-            <button className={styles.userPanelBtn} onClick={() => setShowSettings(true)} title="Settings"><Settings size={16} /></button>
-          </div>
-        </div>
+        {/* User Panel: the player's HUD plate */}
+        {(() => {
+          const cls = getClass(user.className);
+          const xp = user.xp || 0;
+          const level = levelFromXp(xp);
+          const progress = levelProgress(xp);
+          const toNext = Math.max(0, xpForLevel(level + 1) - xp);
+          return (
+            <div className={styles.userPanel}>
+              <div className={styles.hudRow}>
+                <div className={styles.hudRing} style={{ ['--p' as string]: `${Math.round(progress * 360)}deg` }} title={`Level ${level}, ${toNext} XP to next level`}>
+                  <div className={styles.userPanelAvatar}
+                    style={user.avatarUrl ? { backgroundImage: `url(${user.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
+                    onClick={() => setSelectedUserForProfile(user)}>
+                    {!user.avatarUrl && user.username.charAt(0).toUpperCase()}
+                    <div className={styles.statusDot} />
+                  </div>
+                  <span className={styles.hudLevel}>{level}</span>
+                </div>
+                <div className={styles.userPanelInfo} onClick={() => setSelectedUserForProfile(user)}>
+                  <div className={styles.userPanelName}>{user.username}</div>
+                  <div className={styles.userPanelStatus}>{activeVoiceChannelId ? 'In voice' : cls ? cls.name : 'Wanderer'}</div>
+                </div>
+                <button className={styles.userPanelBtn} onClick={() => setShowSettings(true)} title="Settings"><Settings size={16} /></button>
+              </div>
+              <div className={styles.hudRow}>
+                <div className={styles.hudXp} role="progressbar" aria-label="Experience to next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)} title={`${toNext} XP to level ${level + 1}`}>
+                  <i style={{ width: `${Math.max(3, progress * 100)}%` }} />
+                </div>
+                <button className={styles.userPanelBtn} onClick={toggleMic} title={isMuted ? 'Unmute' : 'Mute'}>
+                  {isMuted ? <MicOff size={16} style={{ color: 'var(--red)' }} /> : <Mic size={16} />}
+                </button>
+                <button className={styles.userPanelBtn} onClick={toggleDeafen} title={isDeafened ? 'Undeafen' : 'Deafen'}>
+                  <Headphones size={16} style={isDeafened ? { color: 'var(--red)' } : {}} />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
       </div>
 
@@ -3458,17 +3484,21 @@ export default function AppPage() {
       <AnimatePresence>
         {selectedUserForProfile && (
           <motion.div className={styles.modalOverlay} onClick={() => setSelectedUserForProfile(null)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className={styles.profilePopup} style={{ borderColor: selectedUserForProfile.accentColor || '#6366f1' }} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
+            <motion.div className={styles.profilePopup} style={{ borderColor: getClass(selectedUserForProfile.className)?.color || selectedUserForProfile.accentColor || '#6366f1', ...auraStyle(selectedUserForProfile.className) }} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
               <button className={styles.profileCloseBtn} onClick={() => setSelectedUserForProfile(null)}><X size={16} /></button>
               
               {/* Banner */}
               <div className={styles.profileBanner} style={{
-                ...(selectedUserForProfile.bannerUrl ? { backgroundImage: `url(${selectedUserForProfile.bannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: `linear-gradient(135deg, ${selectedUserForProfile.accentColor || '#6366f1'} 0%, #a855f7 100%)` })
+                ...(selectedUserForProfile.bannerUrl
+                  ? { backgroundImage: `url(${selectedUserForProfile.bannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+                  : getClass(selectedUserForProfile.className)
+                    ? { backgroundImage: `linear-gradient(180deg, transparent 45%, var(--veyra-dusk) 100%), url(/art/classes/${getClass(selectedUserForProfile.className)!.id}.webp)`, backgroundSize: 'cover', backgroundPosition: 'center 18%' }
+                    : { background: `linear-gradient(135deg, ${selectedUserForProfile.accentColor || '#6366f1'} 0%, #a855f7 100%)` })
               }} />
 
               {/* Avatar */}
               <div className={styles.profileAvatarLarge} style={{
-                borderColor: '#1a1b22',
+                borderColor: 'var(--veyra-dusk)',
                 ...(selectedUserForProfile.avatarUrl ? { backgroundImage: `url(${selectedUserForProfile.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: selectedUserForProfile.accentColor || 'var(--accent)' })
               }}>
                 {!selectedUserForProfile.avatarUrl && selectedUserForProfile.username.charAt(0).toUpperCase()}

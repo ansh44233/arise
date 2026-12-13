@@ -2869,3 +2869,326 @@
   .searchBox input { width: 90px; }
   .searchBox input:focus { width: 130px; }
 }
+
+/* ================================================
+   VEYRA THEME — guild hall at night.
+   Night-sky panels, gilt trim on frames and active marks only,
+   and the player's class aura (--aura) tinting focus, selection and the HUD.
+   ================================================ */
+
+.appLayout {
+  background:
+    radial-gradient(ellipse 70% 50% at 60% -10%, color-mix(in srgb, var(--aura) 10%, transparent), transparent 70%),
+    var(--bg-primary);
+  font-family: var(--font-body);
+}
+
+/* Server rail: crystal shards */
+.serverSidebar {
+  width: 76px;
+  padding-top: 14px;
+  background:
+    linear-gradient(180deg, rgba(217, 181, 106, 0.06), transparent 30%),
+    var(--veyra-abyss);
+  border-right: 1px solid var(--veyra-gilt-soft);
+}
+.homeBtn {
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--veyra-gilt-soft), 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.homeBtnActive { box-shadow: 0 0 0 2px var(--veyra-gilt), 0 0 18px var(--aura-glow); }
+.divider {
+  width: 28px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--veyra-gilt), transparent);
+  margin: 6px 0 12px;
+}
+.serverIcon,
+.addServerBtn {
+  width: 42px;
+  height: 42px;
+  margin: 9px 0 13px;
+  border-radius: 12px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #222a55, #151a38);
+  border: 1px solid rgba(163, 171, 214, 0.18);
+  transition: transform 0.25s var(--easing), box-shadow 0.2s, background 0.2s, border-color 0.2s;
+}
+.serverGlyph {
+  display: inline-block;
+  transform: rotate(-45deg);
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 1rem;
+}
+.addServerBtn > svg { transform: rotate(-45deg); }
+.serverIcon:hover {
+  border-radius: 12px;
+  transform: rotate(45deg) scale(1.06);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--aura) 55%, #222a55), #1a2046);
+  border-color: color-mix(in srgb, var(--aura) 60%, transparent);
+  color: #fff;
+}
+.serverIconActive {
+  border-radius: 12px !important;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--aura) 70%, #2a2f66), color-mix(in srgb, var(--aura) 25%, #141936)) !important;
+  border-color: var(--veyra-gilt) !important;
+  box-shadow: 0 0 0 1px rgba(10, 13, 31, 0.9), 0 0 0 3px var(--veyra-gilt-soft), 0 0 22px var(--aura-glow);
+}
+.addServerBtn:hover { border-radius: 12px; background: var(--green); border-color: var(--green); }
+.serverIndicator {
+  left: -15px;
+  top: 50%;
+  translate: 0 -50%;
+  height: 26px !important;
+  width: 4px;
+  background: var(--veyra-gilt);
+  box-shadow: 0 0 10px var(--veyra-gilt);
+}
+
+/* Channel panel */
+.channelSidebar {
+  width: 248px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--aura) 6%, transparent), transparent 40%),
+    var(--veyra-dusk);
+  border-right: 1px solid var(--border);
+}
+.serverHeader {
+  height: 56px;
+  position: relative;
+  font-family: var(--font-title);
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+  color: var(--veyra-starlight);
+  box-shadow: none;
+  border-bottom: 0;
+}
+.serverHeader::after,
+.chatHeader::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--veyra-gilt) 20%, var(--veyra-gilt) 80%, transparent);
+  opacity: 0.55;
+}
+.serverHeader::before,
+.chatHeader::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  translate: -50% 0;
+  rotate: 45deg;
+  background: var(--veyra-abyss);
+  border: 1px solid var(--veyra-gilt);
+  z-index: 1;
+}
+.channelList { padding: 10px 10px 0; }
+.channelCategory {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--veyra-gilt) 75%, var(--veyra-mist));
+  padding: 18px 6px 6px;
+}
+.channelItem {
+  border-radius: 8px;
+  color: var(--veyra-mist);
+  margin-bottom: 1px;
+}
+.channelItem:hover { background: rgba(163, 171, 214, 0.07); color: var(--veyra-starlight); }
+.channelItemActive {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--aura) 26%, transparent), color-mix(in srgb, var(--aura) 6%, transparent)) !important;
+  box-shadow: inset 3px 0 0 var(--aura);
+}
+
+/* HUD plate (user panel) */
+.userPanel {
+  height: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 10px 12px;
+  margin: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--veyra-gilt-soft);
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--aura) 16%, transparent), transparent 60%),
+    var(--veyra-abyss);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.hudRow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hudRing {
+  position: relative;
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(var(--aura) var(--p, 0deg), rgba(163, 171, 214, 0.16) 0);
+  box-shadow: 0 0 14px var(--aura-glow);
+}
+.hudRing .userPanelAvatar {
+  width: 38px;
+  height: 38px;
+  font-size: 0.9rem;
+  border: 2px solid var(--veyra-abyss);
+  background-color: color-mix(in srgb, var(--aura) 55%, #1b2048);
+}
+.hudRing .statusDot { border-color: var(--veyra-abyss); bottom: -1px; right: -1px; }
+.hudLevel {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-title);
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #1a1407;
+  background: linear-gradient(180deg, #f3d798, var(--veyra-gilt));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.userPanelName { color: var(--aura); font-weight: 800; font-size: 0.9rem; }
+.hudRow + .hudRow { gap: 4px; }
+.userPanelStatus { color: var(--veyra-mist); }
+.hudXp {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(163, 171, 214, 0.14);
+  overflow: hidden;
+}
+.hudXp > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--aura) 60%, #fff), var(--aura));
+  box-shadow: 0 0 10px var(--aura-glow);
+}
+.userPanelBtn:hover { background: rgba(163, 171, 214, 0.12); color: var(--veyra-starlight); }
+
+/* Chat hall */
+.chatArea { background: transparent; }
+.chatHeader {
+  height: 56px;
+  background: color-mix(in srgb, var(--veyra-hall) 85%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: none;
+  border-bottom: 0;
+}
+.chatHeaderName { font-weight: 700; font-size: 1rem; }
+.chatHeaderHash { color: var(--aura); }
+.welcomeHash {
+  border-radius: 18px;
+  rotate: 45deg;
+  width: 64px;
+  height: 64px;
+  margin: 8px 0 26px 8px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--aura) 60%, #222a55), #151a38);
+  border: 1px solid var(--veyra-gilt);
+  box-shadow: 0 0 30px var(--aura-glow);
+}
+.welcomeHash > * { rotate: -45deg; }
+.welcomeTitle { font-family: var(--font-title); letter-spacing: 0.02em; }
+.messageGroup { border-radius: 10px; margin: 0 8px; }
+.inputContainer { padding: 0 20px 22px; }
+.inputWrapper {
+  background: rgba(10, 13, 31, 0.75);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.inputWrapper:focus-within {
+  border-color: color-mix(in srgb, var(--aura) 70%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aura) 18%, transparent), 0 0 24px var(--aura-glow);
+}
+.messageInput { font-family: var(--font-body); }
+
+/* Member list: party roster */
+.memberList {
+  width: 248px;
+  background: var(--veyra-dusk);
+  border-left: 1px solid var(--border);
+}
+.memberCategory {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--veyra-gilt) 75%, var(--veyra-mist));
+}
+.memberItem { border-radius: 10px; }
+.memberItem:hover { background: rgba(163, 171, 214, 0.07); }
+
+/* Dialogs: framed scrolls */
+.modalOverlay { background: rgba(5, 7, 20, 0.78); backdrop-filter: blur(6px); }
+.modal {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--aura) 8%, transparent), transparent 40%), var(--veyra-dusk);
+  border: 1px solid var(--veyra-gilt-soft);
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(10, 13, 31, 0.9);
+}
+.modalTitle { font-family: var(--font-title); letter-spacing: 0.02em; }
+
+:focus-visible { outline: 2px solid var(--aura); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .serverIcon, .addServerBtn { transition: none; }
+}
+
+/* Veyra: second pass */
+.appLayout button, .appLayout input, .appLayout textarea, .appLayout select { font-family: inherit; }
+.hudLevel { font-family: var(--font-body); }
+.friendsHeader {
+  height: 56px;
+  position: relative;
+  background: color-mix(in srgb, var(--veyra-hall) 85%, transparent);
+  box-shadow: none;
+  border-bottom: 1px solid var(--veyra-gilt-soft);
+}
+.friendsTitle { font-family: var(--font-title); letter-spacing: 0.03em; }
+.friendsTab { border-radius: 8px; }
+.friendsTabActive { box-shadow: inset 0 -2px 0 var(--aura); }
+
+/* Character card (profile popup): class art as the banner */
+.profilePopup {
+  width: 320px;
+  border: 1px solid var(--veyra-gilt-soft);
+  background: var(--veyra-dusk);
+  box-shadow: var(--shadow-lg), 0 0 40px var(--aura-glow);
+}
+.profileBanner { height: 150px; }
+.profileSectionTitle { text-transform: none; letter-spacing: 0.01em; color: color-mix(in srgb, var(--veyra-gilt) 75%, var(--veyra-mist)); }
+
+/* Voice connected card in the channel panel */
+.voiceConnectedBar {
+  margin: 0 8px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 35%, transparent);
+  background: color-mix(in srgb, var(--green) 7%, var(--veyra-abyss));
+}
+.voiceDisconnectBtn { margin-left: auto; width: 32px; height: 32px; display: grid; place-items: center; border: 0; cursor: pointer; background: rgba(255, 92, 122, 0.16); color: var(--red); border-radius: 8px; }
+.voiceDisconnectBtn:hover { background: var(--red); color: #fff; }
+
+/* Mesh voice view, matched to the LiveKit room */
+.voiceChannelHeader { display: none; }
+.voiceTile {
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--aura) 20%, transparent), transparent 65%), rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+.voiceTileSpeaking { border-color: var(--aura) !important; box-shadow: 0 0 0 2px var(--aura), 0 0 26px var(--aura-glow); }
+.voiceTileAvatar { border: 3px solid color-mix(in srgb, var(--aura) 70%, #000); }
+.profileSection + .profileSection { margin-top: 12px; }
