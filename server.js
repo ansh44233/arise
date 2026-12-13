@@ -83,6 +83,14 @@ app.prepare().then(() => {
       }
     });
 
+    // Edits, deletes, reactions and pins, relayed to everyone viewing the channel.
+    // The change itself was already saved (and permission-checked) by the HTTP API.
+    const CHANNEL_EVENTS = new Set(['message-edited', 'message-deleted', 'reactions-updated', 'pin-updated']);
+    socket.on('channel-event', ({ channelId, type, payload } = {}) => {
+      if (typeof channelId !== 'string' || !CHANNEL_EVENTS.has(type) || !socket.rooms.has(channelId)) return;
+      socket.to(channelId).emit('channel-event', { channelId, type, payload });
+    });
+
     // ── DIRECT MESSAGES ───────────────────────────────
     socket.on('send-dm', ({ conversationId, message, targetUserId }) => {
       const targetSocketId = userSocketMap.get(targetUserId);

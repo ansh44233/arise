@@ -32,6 +32,7 @@ model User {
   servers           Server[]       @relation("OwnerServers")
   serverMemberships ServerMember[]
   messages          Message[]
+  reactions         MessageReaction[]
 
   // Friendships
   sentFriendRequests     Friendship[] @relation("SentRequests")
@@ -175,15 +176,33 @@ model Channel {
 }
 
 model Message {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   content   String
   fileUrl   String?
   userId    String
   channelId String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  editedAt  DateTime?
+  pinned    Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel   Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  reactions MessageReaction[]
+
+  @@index([channelId, createdAt])
+}
+
+model MessageReaction {
+  id        String   @id @default(uuid())
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
 }
 

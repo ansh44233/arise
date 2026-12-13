@@ -1,24 +1,45 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getUserFromRequest, getAuthenticatedUser } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { messageUserSelect } from '@/lib/publicUser';
 import { messageXp } from '@/lib/progression';
+import { getChannelAccess, summarizeReactions } from '@/lib/channelAccess';
 
+const MAX_LEN = 4000;
+
+const messageInclude = {
+  user: { select: messageUserSelect },
+  reactions: { select: { emoji: true, userId: true }, orderBy: { createdAt: 'asc' as const } },
+};
+
+type WithReactionRows<T> = T & { reactions: { emoji: string; userId: string }[] };
+
+function shape<T extends object>(m: WithReactionRows<T>) {
+  return { ...m, reactions: summarizeReactions(m.reactions) };
+}
+
+/** Last 100 messages of a channel, or up to 50 matches for `?q=` (members only). */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ channelId: string }> }
 ) {
   try {
+    const auth = await getAuthenticatedUser(req);
+    if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const { channelId } = await params;
+    const access = await getChannelAccess(auth.userId, channelId);
+    if (!access) return NextResponse.json({ error: 'Channel not found' }, { status: 404 });
+    if (!access.isMember) return NextResponse.json({ error: 'Not a member of this server' }, { status: 403 });
+
+    const q = new URL(req.url).searchParams.get('q')?.trim().slice(0, 100);
     const messages = await prisma.message.findMany({
-      where: { channelId },
-      include: {
-        user: { select: messageUserSelect },
-      },
+      where: q ? { channelId, content: { contains: q } } : { channelId },
+      include: messageInclude,
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: q ? 50 : 100,
     });
-    return NextResponse.json(messages.reverse());
+    const shaped = messages.map(shape);
+    return NextResponse.json(q ? shaped : shaped.reverse());
   } catch (error) {
     console.error('Fetch messages error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -36,10 +57,17 @@ export async function POST(
     }
 
     const { channelId } = await params;
+    const access = await getChannelAccess(auth.userId, channelId);
+    if (!access) return NextResponse.json({ error: 'Channel not found' }, { status: 404 });
+    if (!access.isMember) return NextResponse.json({ error: 'Not a member of this server' }, { status: 403 });
+
     const { content, fileUrl } = await req.json();
 
     if (!content && !fileUrl) {
       return NextResponse.json({ error: 'Message content or file is required' }, { status: 400 });
+    }
+    if (typeof content === 'string' && content.length > MAX_LEN && !content.includes('data:image')) {
+      return NextResponse.json({ error: `Messages are limited to ${MAX_LEN} characters` }, { status: 400 });
     }
 
     const message = await prisma.message.create({
@@ -49,9 +77,7 @@ export async function POST(
         userId: auth.userId,
         channelId,
       },
-      include: {
-        user: { select: messageUserSelect },
-      },
+      include: messageInclude,
     });
 
     // Award chat XP. Failure here must never block the message itself.
@@ -69,10 +95,9 @@ export async function POST(
       console.error('XP award skipped:', e);
     }
 
-    return NextResponse.json(message);
+    return NextResponse.json(shape(message));
   } catch (error) {
     console.error('Create message error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
-

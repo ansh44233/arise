@@ -7,11 +7,13 @@ import {
   Send, Plus, Hash, LogOut, MessageSquare, Users, Mic, MicOff,
   Headphones, Settings, Volume2, Phone, Video, X, UserCheck,
   Check, PhoneOff, Camera, Trash2, Monitor, SmilePlus, Paperclip,
-  Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize
+  Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize, Pin, Search, Pencil
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import styles from './app.module.css';
 import ClassTag, { classNameColor } from '@/components/world/ClassTag';
+import MessageContent from '@/components/chat/MessageContent';
+import { mentionsUser } from '@/lib/markdown';
 
 /* ─── Types ─────────────────────────────────────────────── */
 interface User {
@@ -31,7 +33,11 @@ interface User {
 interface Friendship { id: string; senderId: string; receiverId: string; status: string; sender: User; receiver: User; }
 interface Server { id: string; name: string; ownerId?: string; channels: Channel[]; inviteCode?: string; }
 interface Channel { id: string; name: string; type: string; }
-interface Message { id: string; content: string; fileUrl?: string; createdAt: string; user: { id: string; username: string; avatarUrl?: string; className?: string | null; xp?: number | null }; }
+interface ReactionSummary { emoji: string; userIds: string[]; }
+interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; user: { id: string; username: string; avatarUrl?: string; className?: string | null; xp?: number | null }; }
+
+const reactionRecord = (list?: ReactionSummary[]) => Object.fromEntries((list || []).map(r => [r.emoji, r.userIds]));
+const reactionsFromMessages = (list: Message[]) => Object.fromEntries(list.filter(m => m.reactions).map(m => [m.id, reactionRecord(m.reactions)]));
 interface DirectMessage { id: string; content: string; senderId: string; createdAt: string; sender: User; }
 interface OnlineUser { userId: string; username: string; }
 interface RemoteVoicePeer { socketId: string; userId: string; username: string; avatarUrl?: string; stream?: MediaStream; }
@@ -366,6 +372,15 @@ export default function AppPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const activeChannelRef = useRef<Channel | null>(null);
+  const [unread, setUnread] = useState<Record<string, { count: number; mention: boolean }>>({});
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const editDraftRef = useRef('');
+  const [showPins, setShowPins] = useState(false);
+  const [pins, setPins] = useState<Message[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Message[] | null>(null);
+  const [chatError, setChatError] = useState('');
   const [newMessage, setNewMessage] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
 
@@ -752,11 +767,37 @@ export default function AppPage() {
 
 
     socket.on('new-message', (message: Message) => {
-      setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
       const msgUserId = message.user?.id || (message as unknown as { userId?: string }).userId;
-      if (user && msgUserId !== user.id && notificationsEnabled) {
-        const isMention = Boolean(user.username && message.content?.toLowerCase().includes(`@${user.username.toLowerCase()}`));
+      const isMention = Boolean(user.username && mentionsUser(message.content || '', user.username));
+      const current = activeChannelRef.current;
+      const inView = !message.channelId || message.channelId === current?.id;
+      if (inView) {
+        setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+        setReactions(prev => ({ ...prev, ...reactionsFromMessages([message]) }));
+      } else if (msgUserId !== user.id && message.channelId) {
+        const cid = message.channelId;
+        setUnread(u => ({ ...u, [cid]: { count: (u[cid]?.count || 0) + 1, mention: Boolean(u[cid]?.mention) || isMention } }));
+      }
+      if (msgUserId !== user.id && notificationsEnabled && (inView || isMention)) {
         playNotificationSound(isMention ? 'mention' : 'message');
+      }
+    });
+
+    socket.on('channel-event', ({ type, payload }: { channelId: string; type: string; payload: Record<string, unknown> }) => {
+      if (type === 'message-edited') {
+        const { id, content, editedAt } = payload as { id: string; content: string; editedAt: string };
+        setMessages(prev => prev.map(m => m.id === id ? { ...m, content, editedAt } : m));
+      } else if (type === 'message-deleted') {
+        const { id } = payload as { id: string };
+        setMessages(prev => prev.filter(m => m.id !== id));
+        setPins(prev => prev.filter(m => m.id !== id));
+      } else if (type === 'reactions-updated') {
+        const { messageId, reactions: list } = payload as { messageId: string; reactions: ReactionSummary[] };
+        setReactions(prev => ({ ...prev, [messageId]: reactionRecord(list) }));
+      } else if (type === 'pin-updated') {
+        const { id, pinned } = payload as { id: string; pinned: boolean };
+        setMessages(prev => prev.map(m => m.id === id ? { ...m, pinned } : m));
+        if (!pinned) setPins(prev => prev.filter(m => m.id !== id));
       }
     });
 
@@ -951,13 +992,35 @@ export default function AppPage() {
   }, [activeServer, token, fetchServerMembers]);
 
   useEffect(() => {
+    activeChannelRef.current = activeChannel;
     if (!activeChannel || !token || activeChannel.type !== 'TEXT') return;
+    const channelId = activeChannel.id;
     setMessages([]);
-    fetch(`/api/channels/${activeChannel.id}/messages`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(data => setMessages(Array.isArray(data) ? data : []));
-    socket?.emit('join-channel', activeChannel.id);
-    return () => { socket?.emit('leave-channel', activeChannel.id); };
+    setShowPins(false);
+    setSearchResults(null);
+    setEditingMsgId(null);
+    setUnread(u => { if (!u[channelId]) return u; const n = { ...u }; delete n[channelId]; return n; });
+    fetch(`/api/channels/${channelId}/messages`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json()).then(data => {
+        const list: Message[] = Array.isArray(data) ? data : [];
+        setMessages(list);
+        setReactions(prev => ({ ...prev, ...reactionsFromMessages(list) }));
+      });
+    // Stay in the room after leaving the channel so unread dots keep working.
+    socket?.emit('join-channel', channelId);
   }, [activeChannel, token]);
+
+  // Listen to every text channel of every server, for unread dots and mention badges.
+  useEffect(() => {
+    if (!socket) return;
+    const s = socket;
+    const joinAll = () => {
+      for (const srv of servers) for (const ch of srv.channels || []) if (ch.type === 'TEXT') s.emit('join-channel', ch.id);
+    };
+    joinAll();
+    s.on('connect', joinAll);
+    return () => { s.off('connect', joinAll); };
+  }, [servers, token, user]);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { dmMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [dmMessages]);
@@ -1496,8 +1559,77 @@ export default function AppPage() {
     e.target.value = '';
   };
 
+  const isChannelMessage = (msgId: string) => messages.some(m => m.id === msgId);
+  const authJson = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  const emitChannelEvent = (type: string, payload: unknown) => {
+    if (activeChannel) socket?.emit('channel-event', { channelId: activeChannel.id, type, payload });
+  };
+  const showChatError = (text: string) => { setChatError(text); setTimeout(() => setChatError(''), 4000); };
+
+  const saveEdit = async (msgId: string) => {
+    const content = editDraftRef.current.trim();
+    if (!content) return;
+    const res = await fetch(`/api/messages/${msgId}`, { method: 'PATCH', headers: authJson, body: JSON.stringify({ content }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showChatError(data.error || 'Could not edit message'); return; }
+    setMessages(prev => prev.map(m => m.id === msgId ? { ...m, content: data.content, editedAt: data.editedAt } : m));
+    emitChannelEvent('message-edited', { id: msgId, content: data.content, editedAt: data.editedAt });
+    setEditingMsgId(null);
+  };
+
+  const startEdit = (msg: Message) => {
+    editDraftRef.current = msg.content;
+    setEditingMsgId(msg.id);
+  };
+
+  const deleteMessage = async (msgId: string) => {
+    if (isChannelMessage(msgId)) {
+      const res = await fetch(`/api/messages/${msgId}`, { method: 'DELETE', headers: authJson });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); showChatError(d.error || 'Could not delete message'); return; }
+      emitChannelEvent('message-deleted', { id: msgId });
+    }
+    setMessages(p => p.filter(m => m.id !== msgId));
+    setPins(p => p.filter(m => m.id !== msgId));
+  };
+
+  const togglePin = async (msgId: string) => {
+    const res = await fetch(`/api/messages/${msgId}/pin`, { method: 'POST', headers: authJson });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showChatError(data.error || 'Could not pin message'); return; }
+    setMessages(prev => prev.map(m => m.id === msgId ? { ...m, pinned: data.pinned } : m));
+    if (!data.pinned) setPins(prev => prev.filter(m => m.id !== msgId));
+    emitChannelEvent('pin-updated', { id: msgId, pinned: data.pinned });
+  };
+
+  const openPins = async () => {
+    if (!activeChannel) return;
+    if (showPins) { setShowPins(false); return; }
+    setSearchResults(null);
+    const res = await fetch(`/api/channels/${activeChannel.id}/pins`, { headers: authJson });
+    setPins(res.ok ? await res.json() : []);
+    setShowPins(true);
+  };
+
+  const runSearch = async () => {
+    const q = searchQuery.trim();
+    if (!activeChannel || !q) { setSearchResults(null); return; }
+    setShowPins(false);
+    const res = await fetch(`/api/channels/${activeChannel.id}/messages?q=${encodeURIComponent(q)}`, { headers: authJson });
+    setSearchResults(res.ok ? await res.json() : []);
+  };
+
   const addReaction = (msgId: string, emoji: string) => {
     if (!user) return;
+    if (isChannelMessage(msgId)) {
+      fetch(`/api/messages/${msgId}/reactions`, { method: 'POST', headers: authJson, body: JSON.stringify({ emoji }) })
+        .then(async res => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { showChatError(data.error || 'Could not react'); return; }
+          setReactions(prev => ({ ...prev, [msgId]: reactionRecord(data.reactions) }));
+          emitChannelEvent('reactions-updated', { messageId: msgId, reactions: data.reactions });
+        })
+        .catch(() => {});
+    }
     setReactions(prev => {
       const msgReactions = { ...(prev[msgId] || {}) };
       const users = [...(msgReactions[emoji] || [])];
@@ -1755,7 +1887,7 @@ export default function AppPage() {
 
     return (
       <div
-        className={`${styles.messageGroup} ${isGrouped ? styles.messageGrouped : ''}`}
+        className={`${styles.messageGroup} ${isGrouped ? styles.messageGrouped : ''} ${!isOwn && mentionsUser(msg.content, user.username) ? styles.messageMentioned : ''}`}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => { setHovered(false); setShowInlineEmoji(false); }}
         onContextMenu={handleContextMenu}
@@ -1774,6 +1906,11 @@ export default function AppPage() {
             {'user' in msg && (
               <button className={styles.msgHoverBtn} title="Reply" onClick={() => setReplyTo(msg as Message)}>
                 <CornerUpLeft size={16} />
+              </button>
+            )}
+            {isOwn && 'user' in msg && (
+              <button className={styles.msgHoverBtn} title="Edit" onClick={() => startEdit(msg as Message)}>
+                <Pencil size={15} />
               </button>
             )}
             <button className={styles.msgHoverBtn} title="More"
@@ -1818,11 +1955,21 @@ export default function AppPage() {
                   <CornerUpLeft size={15} /> Reply
                 </button>
               )}
+              {isOwn && 'user' in msg && (
+                <button className={styles.ctxItem} onClick={() => { startEdit(msg as Message); closeCtx(); }}>
+                  <Pencil size={15} /> Edit Message
+                </button>
+              )}
+              {'user' in msg && (
+                <button className={styles.ctxItem} onClick={() => { togglePin(msgId); closeCtx(); }}>
+                  <Pin size={15} /> {(msg as Message).pinned ? 'Unpin Message' : 'Pin Message'}
+                </button>
+              )}
               <button className={styles.ctxItem} onClick={() => { navigator.clipboard?.writeText(msg.content); closeCtx(); }}>
                 <span>📋</span> Copy Text
               </button>
               {isOwn && (
-                <button className={styles.ctxItem} onClick={() => { setMessages(p => p.filter(m => m.id !== msgId)); closeCtx(); }}>
+                <button className={styles.ctxItem} onClick={() => { deleteMessage(msgId); closeCtx(); }}>
                   <Trash2 size={15} /> Delete Message
                 </button>
               )}
@@ -1887,9 +2034,29 @@ export default function AppPage() {
           ) : null}
 
           {/* Message Text */}
-          {(!msg.content.startsWith('data:image')) && (
+          {editingMsgId === msgId ? (
+            <div className={styles.editBox}>
+              <textarea
+                className={styles.editInput}
+                defaultValue={editDraftRef.current}
+                autoFocus
+                rows={Math.min(8, Math.max(1, editDraftRef.current.split('\n').length))}
+                onChange={e => { editDraftRef.current = e.target.value; }}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setEditingMsgId(null);
+                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(msgId); }
+                }}
+              />
+              <div className={styles.editHint}>escape to <button onClick={() => setEditingMsgId(null)}>cancel</button> • enter to <button onClick={() => saveEdit(msgId)}>save</button></div>
+            </div>
+          ) : (!msg.content.startsWith('data:image')) && (
             <p className={styles.messageText}>
-              {isReply ? msg.content.split('\n').slice(1).join('\n') : (msg.content.includes('data:image') ? msg.content.substring(0, msg.content.indexOf('data:image')) : msg.content)}
+              <MessageContent
+                me={user.username}
+                text={isReply ? msg.content.split('\n').slice(1).join('\n') : (msg.content.includes('data:image') ? msg.content.substring(0, msg.content.indexOf('data:image')) : msg.content)}
+              />
+              {'editedAt' in msg && msg.editedAt && <span className={styles.editedTag} title={new Date(msg.editedAt).toLocaleString()}> (edited)</span>}
+              {'pinned' in msg && msg.pinned && <Pin size={11} className={styles.pinnedTag} aria-label="Pinned" />}
             </p>
           )}
           {Object.keys(msgReactions).length > 0 && (
@@ -2224,6 +2391,9 @@ export default function AppPage() {
             <button className={`${styles.serverIcon} ${activeServer?.id === s.id ? styles.serverIconActive : ''}`} onClick={() => { setActiveServer(s); setIsHome(false); setActiveDmUser(null); }} title={s.name}>
               {s.name.charAt(0).toUpperCase()}
             </button>
+            {(s.channels || []).some(c => unread[c.id] && c.id !== activeChannel?.id) && activeServer?.id !== s.id && (
+              <span className={(s.channels || []).some(c => unread[c.id]?.mention) ? styles.serverMentionDot : styles.serverUnreadDot} />
+            )}
           </div>
         ))}
         <button className={styles.addServerBtn} onClick={() => setShowCreateServer(true)} title="Create Server"><Plus size={20} /></button>
@@ -2280,8 +2450,9 @@ export default function AppPage() {
                 <Plus size={14} className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('TEXT'); setShowCreateChannel(true); }} />
               </div>
               {textChannels.map(ch => (
-                <div key={ch.id} className={`${styles.channelItem} ${activeChannel?.id === ch.id && !activeVoiceChannelId ? styles.channelItemActive : ''}`} onClick={() => { setActiveChannel(ch); setMobileNavOpen(false); }}>
+                <div key={ch.id} className={`${styles.channelItem} ${activeChannel?.id === ch.id && !activeVoiceChannelId ? styles.channelItemActive : ''} ${unread[ch.id] && activeChannel?.id !== ch.id ? styles.channelItemUnread : ''}`} onClick={() => { setActiveChannel(ch); setMobileNavOpen(false); }}>
                   <Hash size={16} className={styles.channelIcon} /> {ch.name}
+                  {unread[ch.id]?.mention && activeChannel?.id !== ch.id && <span className={styles.mentionBadge}>{unread[ch.id].count}</span>}
                 </div>
               ))}
               <div className={styles.channelCategory} style={{ marginTop: 12 }}>
@@ -2524,8 +2695,40 @@ export default function AppPage() {
                   <span className={styles.chatHeaderName}>{activeChannel.name}</span>
                 </div>
                 <div className={styles.chatHeaderActions}>
+                  {activeChannel.type === 'TEXT' && (
+                    <>
+                      <button className={`${styles.chatHeaderBtn} ${showPins ? styles.chatHeaderBtnActive : ''}`} onClick={openPins} title="Pinned Messages"><Pin size={18} /></button>
+                      <form className={styles.searchBox} onSubmit={e => { e.preventDefault(); runSearch(); }}>
+                        <input value={searchQuery} onChange={e => { setSearchQuery(e.target.value); if (!e.target.value) setSearchResults(null); }} placeholder={`Search #${activeChannel.name}`} aria-label="Search messages" />
+                        <Search size={14} />
+                      </form>
+                    </>
+                  )}
                   <button className={`${styles.chatHeaderBtn} ${showMembers ? styles.chatHeaderBtnActive : ''}`} onClick={() => setShowMembers(!showMembers)} title="Members"><Users size={18} /></button>
                 </div>
+                {(showPins || searchResults) && (
+                  <div className={styles.chatPopover}>
+                    <div className={styles.chatPopoverHeader}>
+                      <span>{showPins ? 'Pinned Messages' : `${searchResults?.length ?? 0} result${searchResults?.length === 1 ? '' : 's'}`}</span>
+                      <button onClick={() => { setShowPins(false); setSearchResults(null); }} aria-label="Close"><X size={16} /></button>
+                    </div>
+                    <div className={styles.chatPopoverBody}>
+                      {(showPins ? pins : searchResults || []).length === 0 && (
+                        <div className={styles.chatPopoverEmpty}>{showPins ? 'No pinned messages in this channel yet. Right-click a message to pin it.' : 'No messages match your search.'}</div>
+                      )}
+                      {(showPins ? pins : searchResults || []).map(m => (
+                        <div key={m.id} className={styles.chatPopoverItem}>
+                          <div className={styles.chatPopoverMeta}>
+                            <strong style={classNameColor(m.user.className) ? { color: classNameColor(m.user.className) } : undefined}>{m.user.username}</strong>
+                            <span>{fmtDate(m.createdAt)} at {fmt(m.createdAt)}</span>
+                          </div>
+                          <div className={styles.chatPopoverText}><MessageContent text={m.content.startsWith('data:image') ? '[image]' : m.content} me={user.username} /></div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {chatError && <div className={styles.chatErrorToast} role="alert">{chatError}</div>}
               </div>
               <div className={styles.chatContent}>
                 <div className={styles.messagesWrapper}>

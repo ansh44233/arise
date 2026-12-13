@@ -1,0 +1,38 @@
+.code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+.pre {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow-x: auto;
+  white-space: pre;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  line-height: 1.45;
+}
+.link { color: #7cb7ff; text-decoration: none; word-break: break-all; }
+.link:hover { text-decoration: underline; }
+.mention, .mentionSelf {
+  padding: 0 3px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7c9ff;
+}
+.mentionSelf { background: rgba(250, 204, 21, 0.25); color: #fde68a; }
+.spoiler {
+  border-radius: 4px;
+  background: #1e1f25;
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+.spoiler * { color: transparent !important; background: transparent !important; }
+.spoilerShown { border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
