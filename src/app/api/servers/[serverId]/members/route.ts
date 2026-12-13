@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
+import { getServerAccess } from '@/lib/serverAccess';
 
 const userSelect = {
   id: true,
   username: true,
-  email: true,
   avatarUrl: true,
   bannerUrl: true,
   about: true,
@@ -28,6 +28,8 @@ export async function GET(
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const { serverId } = await params;
+    const access = await getServerAccess(user.userId, serverId);
+    if (!access || !access.isMember) return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
 
     const server = await prisma.server.findUnique({
       where: { id: serverId },
@@ -45,19 +47,9 @@ export async function GET(
       return NextResponse.json({ error: 'Server not found' }, { status: 404 });
     }
 
-    // For Arise Main (public community server), return all registered users so everyone sees all members!
-    let allMembers = [];
-    if (server.name === 'Arise Main') {
-      allMembers = await prisma.user.findMany({
-        select: userSelect,
-        orderBy: { createdAt: 'asc' },
-      });
-    } else {
-      const memberUsers = server.members.map(m => m.user);
-      if (server.owner && !memberUsers.some(m => m.id === server.owner.id)) {
-        memberUsers.unshift(server.owner);
-      }
-      allMembers = memberUsers;
+    const allMembers = server.members.map(m => m.user);
+    if (server.owner && !allMembers.some(m => m.id === server.owner.id)) {
+      allMembers.unshift(server.owner);
     }
 
     return NextResponse.json(allMembers);

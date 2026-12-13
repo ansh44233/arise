@@ -155,3 +155,11 @@ a { color: inherit; text-decoration: none; }
 input, textarea {
   font-family: var(--font-body);
 }
+
+/* Settings > Appearance > Reduce animations */
+html[data-reduce-motion] *, html[data-reduce-motion] *::before, html[data-reduce-motion] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

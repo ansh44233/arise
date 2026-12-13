@@ -3197,3 +3197,221 @@
 .profilePopupShell { position: relative; max-height: 94vh; overflow-y: auto; padding: 20px; }
 .profilePopupShell .profileCloseBtn { z-index: 10; top: 2px; right: 2px; background: rgba(5, 7, 20, 0.85); border: 1px solid var(--border-strong); }
 .settingsContentWide { max-width: 1080px; }
+
+/* ========== PART 1: friends, realms, toast ========== */
+.channelCategoryAdd {
+  opacity: 0.75;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  color: var(--veyra-mist);
+  cursor: pointer;
+}
+.channelCategoryAdd:hover, .channelCategoryAdd:focus-visible { opacity: 1; color: var(--veyra-gilt); background: rgba(255,255,255,0.06); }
+.channelCategoryAdd:focus-visible { outline: 2px solid var(--veyra-gilt); }
+
+.headerIconBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--veyra-gilt-soft);
+  background: rgba(255,255,255,0.04);
+  color: var(--veyra-gilt);
+  cursor: pointer;
+}
+.headerIconBtn:hover { background: rgba(217,181,106,0.14); }
+
+.serverHeaderBtn {
+  font-family: var(--font-title);
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+  width: 100%;
+  background: none;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  color: inherit;
+  text-align: left;
+}
+.serverHeaderBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.serverMenuScrim { position: fixed; inset: 0; z-index: 60; }
+.serverMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 8px;
+  right: 8px;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--veyra-gilt-soft);
+  background: rgba(10, 13, 31, 0.97);
+  box-shadow: 0 14px 40px rgba(0,0,0,0.55);
+  animation: menuDrop 0.14s ease-out;
+}
+@keyframes menuDrop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.serverMenu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px;
+  border-radius: 8px;
+  border: none;
+  background: none;
+  color: var(--veyra-starlight);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.serverMenu button:hover, .serverMenu button:focus-visible { background: color-mix(in srgb, var(--aura, #7c8cff) 22%, transparent); outline: none; }
+.serverMenuItemAccent { color: var(--veyra-gilt) !important; }
+.serverMenuItemDanger { color: #ff8a8a !important; }
+
+.railBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ed4245;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--veyra-abyss);
+  pointer-events: none;
+}
+
+.friendsTab { display: inline-flex; align-items: center; gap: 6px; }
+.friendsTabBadge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ed4245;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+}
+.addFriendTitle { font-family: var(--font-title); font-size: 1.15rem; letter-spacing: 0.04em; color: var(--veyra-gilt); margin-bottom: 6px; }
+.addFriendHint { color: var(--veyra-mist); font-size: 0.9rem; margin-bottom: 14px; line-height: 1.5; }
+.addFriendHint strong { color: var(--veyra-starlight); }
+.addFriendOk, .addFriendError { margin-top: 12px; font-weight: 700; font-size: 0.9rem; }
+.addFriendOk { color: #7ee0a1; }
+.addFriendError { color: #ff8a8a; }
+.friendAcceptBtn, .friendIgnoreBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.friendAcceptBtn { border: 1px solid #3ba55c; background: #3ba55c; color: #06170c; }
+.friendAcceptBtn:hover { filter: brightness(1.1); }
+.friendIgnoreBtn { border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.04); color: var(--veyra-starlight); }
+.friendIgnoreBtn:hover { border-color: #ff8a8a; color: #ffb3b3; }
+.friendsEmptyLine { color: var(--text-muted); font-size: 0.88rem; padding: 6px 12px 4px; }
+.realmPrompt {
+  margin-top: 26px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px dashed var(--veyra-gilt-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+.realmPrompt p { color: var(--veyra-mist); }
+
+.realmModal { position: relative; max-width: 520px; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.modalCloseX {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--veyra-gilt-soft);
+  background: rgba(10,13,31,0.6);
+  color: var(--veyra-mist);
+  cursor: pointer;
+}
+.modalCloseX:hover { color: var(--veyra-starlight); border-color: var(--veyra-gilt); }
+.realmChannelList { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow-y: auto; }
+.realmChannelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255,255,255,0.04);
+  color: var(--veyra-mist);
+}
+.realmChannelRow span { flex: 1; color: var(--veyra-starlight); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.realmChannelRow button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; border: none; background: none; color: var(--text-muted); cursor: pointer; }
+.realmChannelRow button:hover:not(:disabled) { color: #ff8a8a; background: rgba(237,66,69,0.12); }
+.realmChannelRow button:disabled { opacity: 0.3; cursor: not-allowed; }
+.formError { margin-top: 10px; color: #ff8a8a; font-weight: 700; font-size: 0.88rem; }
+.dangerZone {
+  margin-top: 22px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(237,66,69,0.35);
+  background: rgba(237,66,69,0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dangerZone p { color: var(--veyra-mist); font-size: 0.82rem; margin-top: 2px; }
+.dangerBtn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 9px; border: 1px solid #ed4245; background: rgba(237,66,69,0.15); color: #ffb3b3; font: inherit; font-weight: 700; cursor: pointer; }
+.dangerBtn:hover { background: #ed4245; color: #fff; }
+
+.appToast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  z-index: 400;
+  max-width: min(460px, calc(100vw - 24px));
+  padding: 12px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--veyra-gilt-soft);
+  background: rgba(10, 13, 31, 0.96);
+  color: var(--veyra-starlight);
+  font-weight: 700;
+  font-size: 0.9rem;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.5);
+  cursor: pointer;
+}
+.appToastError { border-color: rgba(237,66,69,0.6); color: #ffc2c2; }
+
+/* Dialog layout (create/join realm, create channel, realm settings) */
+.modal { padding: 24px; border-radius: 18px; width: min(460px, calc(100vw - 24px)); max-width: none; }
+.modal .modalTitle { font-size: 1.3rem; margin-bottom: 6px; padding-right: 40px; }
+.modal .modalSubtitle { margin-bottom: 16px; line-height: 1.45; }
+.modal .settingsLabel { display: block; margin-bottom: 6px; }
+.modalActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.modal button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }

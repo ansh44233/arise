@@ -53,29 +53,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Email address is already registered. Please sign in.' }, { status: 409 });
     }
 
-    const existingUsername = await prisma.user.findFirst({
-      where: { username: { equals: cleanUsername } },
-    });
-    if (existingUsername) {
+    if (!/^[A-Za-z0-9_.]{2,32}$/.test(cleanUsername)) {
+      return NextResponse.json({ error: 'Username can use letters, numbers, _ and . only (2–32 characters).' }, { status: 400 });
+    }
+    const existingUsername = await prisma.$queryRaw<{ id: string }[]>`SELECT id FROM User WHERE LOWER(username) = LOWER(${cleanUsername}) LIMIT 1`;
+    if (existingUsername.length) {
       return NextResponse.json({ error: `Username "@${cleanUsername}" is already taken. Please choose another.` }, { status: 409 });
     }
 
     const hashedPassword = await hashPassword(password);
-    const avatarUrl = getDefaultAvatar(username);
+    const avatarUrl = getDefaultAvatar(cleanUsername);
 
     const user = await prisma.user.create({
-      data: { email, username, password: hashedPassword, avatarUrl },
+      data: { email: cleanEmail, username: cleanUsername, password: hashedPassword, avatarUrl },
     });
-
-    // Auto-add new user to Arise Main server
-    try {
-      const mainServer = await prisma.server.findFirst({ where: { name: 'Arise Main' } });
-      if (mainServer) {
-        await prisma.serverMember.create({
-          data: { serverId: mainServer.id, userId: user.id },
-        });
-      }
-    } catch { /* ignore if already member or main server not created yet */ }
 
     const token = signToken({ userId: user.id, username: user.username });
 

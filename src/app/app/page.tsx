@@ -7,7 +7,8 @@ import {
   Send, Plus, Hash, LogOut, MessageSquare, Users, Mic, MicOff,
   Headphones, Settings, Volume2, Phone, Video, X, UserCheck,
   Check, PhoneOff, Camera, Trash2, Monitor, SmilePlus, Paperclip,
-  Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize, Pin, Search, Pencil
+  Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize, Pin, Search, Pencil,
+  Palette, Bell, Download, ChevronDown, UserMinus, Compass, DoorOpen
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import styles from './app.module.css';
@@ -20,6 +21,9 @@ import { resolveLivekitUrl } from '@/lib/voice/livekitEnv';
 import { getClass } from '@/lib/classes';
 import ProfileCard from '@/components/profile/ProfileCard';
 import ProfileEditor from '@/components/profile/ProfileEditor';
+import SettingsShell from '@/components/settings/SettingsShell';
+import AccountPanel from '@/components/settings/AccountPanel';
+import AppearancePanel, { applyAppearance } from '@/components/settings/AppearancePanel';
 import { levelFromXp, levelProgress, xpForLevel } from '@/lib/progression';
 
 /* ─── Types ─────────────────────────────────────────────── */
@@ -420,6 +424,14 @@ export default function AppPage() {
 
   const [addFriendInput, setAddFriendInput] = useState('');
   const [friendStatusMsg, setFriendStatusMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [appToast, setAppToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const appToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = (text: string, error = false) => {
+    setAppToast({ text, error });
+    if (appToastTimer.current) clearTimeout(appToastTimer.current);
+    appToastTimer.current = setTimeout(() => setAppToast(null), 4200);
+  };
+  const fetchFriendsRef = useRef<() => void>(() => {});
 
   const [activeDmUser, setActiveDmUser] = useState<User | null>(null);
   const [dmConversationId, setDmConversationId] = useState<string | null>(null);
@@ -608,6 +620,13 @@ export default function AppPage() {
     return () => { gone = true; };
   }, [profilePopupId, token]);
   const [showSettings, setShowSettings] = useState(false);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+  const [showServerMenu, setShowServerMenu] = useState(false);
+  const [serverActionError, setServerActionError] = useState('');
+  const [createChannelError, setCreateChannelError] = useState('');
+  const [createServerError, setCreateServerError] = useState('');
+  const [renameServerInput, setRenameServerInput] = useState('');
+  useEffect(() => { applyAppearance(); }, []);
   const [settingsTab, setSettingsTab] = useState('account');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
@@ -879,6 +898,16 @@ export default function AppPage() {
       }
     });
 
+    socket.on('friend-request-received', ({ friendship }: { friendship?: { sender?: { username?: string; displayName?: string | null } } }) => {
+      fetchFriendsRef.current();
+      const who = friendship?.sender?.displayName || friendship?.sender?.username;
+      showToast(who ? `${who} sent you a friend request` : 'New friend request');
+    });
+    socket.on('friend-request-updated', ({ action }: { action?: string }) => {
+      fetchFriendsRef.current();
+      if (action === 'ACCEPT') showToast('A friend request was accepted');
+    });
+
     socket.on('profile-updated', ({ user: updated }: { user: User }) => {
       if (user?.id === updated.id) setUser(updated);
       setServerMembers(prev => prev.map(m => m.id === updated.id ? { ...m, ...updated } : m));
@@ -1032,6 +1061,7 @@ export default function AppPage() {
       setPendingSent(d.pendingSent || []);
     }
   }, [token, router]);
+  useEffect(() => { fetchFriendsRef.current = fetchFriends; }, [fetchFriends]);
 
 
   const fetchServerMembers = useCallback(async (serverId: string) => {
@@ -1048,12 +1078,14 @@ export default function AppPage() {
     if (!activeServer || !token) return;
     fetch(`/api/servers/${activeServer.id}/channels`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(data => {
+        if (!Array.isArray(data)) { setChannels([]); return; }
         setChannels(data);
-        if (!activeChannel) {
-          const tc = data.find((c: Channel) => c.type === 'TEXT');
-          if (tc) setActiveChannel(tc);
-        }
-      });
+        setActiveChannel(cur => {
+          if (cur && data.some((c: Channel) => c.id === cur.id)) return cur;
+          return data.find((c: Channel) => c.type === 'TEXT') || null;
+        });
+      })
+      .catch(() => setChannels([]));
     fetchServerMembers(activeServer.id);
   }, [activeServer, token, fetchServerMembers]);
 
@@ -1112,7 +1144,7 @@ export default function AppPage() {
         socket.emit('voice-join', {
           channelId: channel.id,
           channelName: channel.name,
-          serverName: activeServer?.name || 'Arise Main',
+          serverName: activeServer?.name || '',
           userId: user.id,
           username: user.username,
           avatarUrl: user.avatarUrl,
@@ -1151,7 +1183,7 @@ export default function AppPage() {
       socket.emit('voice-join', {
         channelId: channel.id,
         channelName: channel.name,
-        serverName: activeServer?.name || 'Arise Main',
+        serverName: activeServer?.name || '',
         userId: user.id,
         username: user.username,
         avatarUrl: user.avatarUrl,
@@ -1173,7 +1205,7 @@ export default function AppPage() {
     socket.emit('voice-leave', {
       channelId: activeVoiceChannelId,
       channelName: channels.find(c => c.id === activeVoiceChannelId)?.name,
-      serverName: activeServer?.name || 'Arise Main',
+      serverName: activeServer?.name || '',
     });
     if (voiceProvider === 'livekit') {
       await lk.leave();
@@ -1758,55 +1790,40 @@ export default function AppPage() {
     const res = await fetch(`/api/dms?targetUserId=${targetUser.id}`, { headers: { Authorization: `Bearer ${token}` } });
     if (res.ok) { const c = await res.json(); setDmConversationId(c.id); setDmMessages(c.messages || []); }
 
-    // Auto-send friend request if not already friends or pending
-    if (user && targetUser.id !== user.id) {
-      const isFriend = friends.some(f => f.id === targetUser.id);
-      const isPendingSent = pendingSent.some(p => p.receiverId === targetUser.id);
-      const isPendingRecv = pendingReceived.some(p => p.senderId === targetUser.id);
-      if (!isFriend && !isPendingSent && !isPendingRecv) {
-        try {
-          const resF = await fetch('/api/friends', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ userId: targetUser.id }),
-          });
-          if (resF.ok) {
-            const dataF = await resF.json();
-            fetchFriends();
-            if (dataF.targetUser?.id) {
-              socket?.emit('send-friend-request', { targetUserId: dataF.targetUser.id, friendship: dataF.friendship });
-            }
-          }
-        } catch {}
+  };
+
+  /** Sends a request by exact username; also used from profile popups with a user id. */
+  const requestFriend = async (target: { username?: string; userId?: string }) => {
+    if (!token) return null;
+    try {
+      const res = await fetch('/api/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(target),
+      });
+      if (res.status === 401) { localStorage.removeItem('token'); localStorage.removeItem('user'); router.push('/login'); return null; }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { error: data.error || `Could not send the request (error ${res.status}).` };
+      fetchFriends();
+      if (data.targetUser?.id) {
+        socket?.emit(data.accepted ? 'friend-request-action' : 'send-friend-request', data.accepted
+          ? { targetUserId: data.targetUser.id, action: 'ACCEPT' }
+          : { targetUserId: data.targetUser.id, friendship: data.friendship });
       }
+      const name = data.targetUser?.displayName || data.targetUser?.username || 'them';
+      return { text: data.accepted ? `You and ${name} are now friends.` : `Friend request sent to ${name}.` };
+    } catch {
+      return { error: 'Network error. Check your connection and try again.' };
     }
   };
 
   const sendFriendRequest = async () => {
-    if (!addFriendInput.trim() || !token) return;
+    if (!addFriendInput.trim()) return;
     setFriendStatusMsg(null);
-    const res = await fetch('/api/friends', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ username: addFriendInput.trim() }),
-    });
-    if (res.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      router.push('/login');
-      return;
-    }
-    const data = await res.json();
-    if (res.ok) {
-      setFriendStatusMsg({ text: `Friend request sent to ${data.targetUser.username}! 🎉` });
-      setAddFriendInput('');
-      fetchFriends();
-      if (data.targetUser?.id) {
-        socket?.emit('send-friend-request', { targetUserId: data.targetUser.id, friendship: data.friendship });
-      }
-    } else {
-      setFriendStatusMsg({ text: data.error || 'Failed', error: true });
-    }
+    const r = await requestFriend({ username: addFriendInput.trim() });
+    if (!r) return;
+    if ('error' in r) setFriendStatusMsg({ text: r.error, error: true });
+    else { setFriendStatusMsg({ text: r.text }); setAddFriendInput(''); }
   };
 
   const handleFriendRequestAction = async (friendshipId: string, action: 'ACCEPT' | 'REJECT') => {
@@ -1815,12 +1832,23 @@ export default function AppPage() {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ friendshipId, action }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      const data = await res.json();
       fetchFriends();
-      if (data.otherUserId) {
-        socket?.emit('friend-request-action', { targetUserId: data.otherUserId, action });
-      }
+      if (data.otherUserId) socket?.emit('friend-request-action', { targetUserId: data.otherUserId, action });
+    } else {
+      showToast(data.error || 'Could not update the request.', true);
+    }
+  };
+
+  const removeFriend = async (other: User, label: 'remove' | 'cancel') => {
+    if (label === 'remove' && !window.confirm(`Remove ${other.displayName || other.username} from your friends?`)) return;
+    const res = await fetch(`/api/friends?userId=${encodeURIComponent(other.id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) {
+      fetchFriends();
+      socket?.emit('friend-request-action', { targetUserId: other.id, action: 'REJECT' });
+    } else {
+      showToast('Could not update friends. Try again.', true);
     }
   };
 
@@ -1834,7 +1862,7 @@ export default function AppPage() {
       socket?.emit('voice-join', {
         channelId: activeVoiceChannelId,
         channelName: channels.find(c => c.id === activeVoiceChannelId)?.name,
-        serverName: activeServer?.name || 'Arise Main',
+        serverName: activeServer?.name || '',
         userId: updated.id,
         username: updated.username,
         avatarUrl: updated.avatarUrl,
@@ -1870,7 +1898,7 @@ export default function AppPage() {
           socket?.emit('voice-join', {
             channelId: activeVoiceChannelId,
             channelName: channels.find(c => c.id === activeVoiceChannelId)?.name,
-            serverName: activeServer?.name || 'Arise Main',
+            serverName: activeServer?.name || '',
             userId: updated.id,
             username: updated.username,
             avatarUrl: updated.avatarUrl,
@@ -1893,29 +1921,86 @@ export default function AppPage() {
 
   const createServer = async () => {
     if (!newServerName.trim() || !token) return;
+    setCreateServerError('');
     try {
       const res = await fetch('/api/servers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ name: newServerName }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const srv = await res.json();
-        setServers(prev => [...prev, srv]);
-        setActiveServer(srv);
+        setServers(prev => [...prev, data]);
+        setActiveChannel(null);
+        setActiveServer(data);
         setIsHome(false);
+        setActiveDmUser(null);
         setNewServerName('');
         setShowCreateServer(false);
         setAddServerTab('create');
+        showToast(`${data.name} is ready. Invite friends from the realm menu.`);
       } else {
-        const err = await res.json().catch(() => ({}));
-        alert('Failed to create server: ' + (err.error || res.status));
+        setCreateServerError(data.error || `Could not create the realm (error ${res.status}).`);
       }
-    } catch (e) {
-      alert('Network error creating server. Please try again.');
+    } catch {
+      setCreateServerError('Network error. Check your connection and try again.');
     }
   };
 
+  const isServerOwner = Boolean(activeServer && user && activeServer.ownerId === user.id);
+  const inviteLink = (srv: Server) => `${typeof window !== 'undefined' ? window.location.origin : ''}/invite/${srv.inviteCode}`;
+
+  const copyInvite = async (srv: Server) => {
+    if (!srv.inviteCode) return;
+    try { await navigator.clipboard.writeText(inviteLink(srv)); showToast('Invite link copied'); }
+    catch { window.prompt('Copy this invite link', inviteLink(srv)); }
+  };
+
+  const updateActiveServer = (srv: Server) => {
+    setServers(prev => prev.map(x => x.id === srv.id ? { ...x, ...srv } : x));
+    setActiveServer(cur => cur && cur.id === srv.id ? { ...cur, ...srv } : cur);
+  };
+
+  const patchServer = async (body: Record<string, unknown>) => {
+    if (!activeServer) return false;
+    setServerActionError('');
+    const res = await fetch(`/api/servers/${activeServer.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setServerActionError(data.error || 'Could not save.'); return false; }
+    updateActiveServer(data);
+    return true;
+  };
+
+  const leaveOrDeleteServer = async () => {
+    if (!activeServer) return;
+    const owner = isServerOwner;
+    const ok = window.confirm(owner
+      ? `Delete ${activeServer.name}? Every channel and message in it is removed for everyone. This cannot be undone.`
+      : `Leave ${activeServer.name}? You can come back with an invite.`);
+    if (!ok) return;
+    const res = await fetch(`/api/servers/${activeServer.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); setServerActionError(d.error || 'Could not do that.'); return; }
+    const goneId = activeServer.id;
+    setServers(prev => prev.filter(x => x.id !== goneId));
+    setShowServerSettings(false);
+    setShowServerMenu(false);
+    setActiveServer(null); setActiveChannel(null); setChannels([]); setIsHome(true);
+    showToast(owner ? 'Realm deleted' : 'You left the realm');
+  };
+
+  const deleteChannel = async (ch: Channel) => {
+    if (!activeServer) return;
+    if (!window.confirm(`Delete ${ch.type === 'TEXT' ? '#' : ''}${ch.name}? Its messages are removed too.`)) return;
+    const res = await fetch(`/api/servers/${activeServer.id}/channels/${ch.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setServerActionError(data.error || 'Could not delete the channel.'); return; }
+    setChannels(prev => prev.filter(c => c.id !== ch.id));
+    setActiveChannel(cur => (cur?.id === ch.id ? channels.find(c => c.type === 'TEXT' && c.id !== ch.id) || null : cur));
+  };
 
   const joinServerByInvite = async () => {
     if (!joinInviteInput.trim() || !token) return;
@@ -1975,13 +2060,36 @@ export default function AppPage() {
 
   const createChannel = async () => {
     if (!newChannelName.trim() || !activeServer || !token) return;
-    const res = await fetch(`/api/servers/${activeServer.id}/channels`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ name: newChannelName, type: newChannelType }),
-    });
-    if (res.ok) { const ch = await res.json(); setChannels(prev => [...prev, ch]); setNewChannelName(''); setNewChannelType('TEXT'); setShowCreateChannel(false); }
+    setCreateChannelError('');
+    try {
+      const res = await fetch(`/api/servers/${activeServer.id}/channels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: newChannelName, type: newChannelType }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setCreateChannelError(data.error || `Could not create the channel (error ${res.status}).`); return; }
+      setChannels(prev => [...prev, data]);
+      setServers(prev => prev.map(x => x.id === activeServer.id ? { ...x, channels: [...(x.channels || []), data] } : x));
+      if (data.type === 'TEXT') setActiveChannel(data);
+      setNewChannelName(''); setNewChannelType('TEXT'); setShowCreateChannel(false);
+    } catch {
+      setCreateChannelError('Network error. Check your connection and try again.');
+    }
   };
+
+  // Esc closes the top-most dialog or menu.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showServerSettings) { setShowServerSettings(false); return; }
+      if (showCreateChannel) { setShowCreateChannel(false); return; }
+      if (showCreateServer) { setShowCreateServer(false); return; }
+      if (showServerMenu) { setShowServerMenu(false); return; }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showServerSettings, showCreateChannel, showCreateServer, showServerMenu]);
 
   const handleLogout = () => { localStorage.clear(); router.push('/login'); };
 
@@ -2513,9 +2621,12 @@ export default function AppPage() {
       <div className={`${styles.mobileDrawerContainer} ${mobileNavOpen ? styles.mobileDrawerOpen : ''}`}>
       {/* ── SERVER SIDEBAR ── */}
       <div className={styles.serverSidebar}>
-        <button className={`${styles.homeBtn} ${isHome ? styles.homeBtnActive : ''}`} onClick={() => { setIsHome(true); setActiveServer(null); setActiveChannel(null); }} title="Direct Messages & Friends">
-          <img src="/logo.png" alt="Arise" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
-        </button>
+        <div style={{ position: 'relative' }}>
+          <button className={`${styles.homeBtn} ${isHome ? styles.homeBtnActive : ''}`} onClick={() => { setIsHome(true); setActiveServer(null); setActiveChannel(null); }} title="Direct Messages & Friends">
+            <img src="/logo.png" alt="Arise" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+          </button>
+          {pendingReceived.length > 0 && <span className={styles.railBadge}>{pendingReceived.length}</span>}
+        </div>
         <div className={styles.divider} />
         {servers.map(s => (
           <div key={s.id} style={{ position: 'relative' }}>
@@ -2528,17 +2639,19 @@ export default function AppPage() {
             )}
           </div>
         ))}
-        <button className={styles.addServerBtn} onClick={() => setShowCreateServer(true)} title="Create Server"><Plus size={20} /></button>
+        <button className={styles.addServerBtn} onClick={() => { setAddServerTab('create'); setCreateServerError(''); setShowCreateServer(true); }} title="Create a realm" aria-label="Create a realm"><Plus size={20} /></button>
+        <button className={styles.addServerBtn} onClick={() => { setAddServerTab('join'); setJoinServerError(''); setShowCreateServer(true); }} title="Join a realm with an invite" aria-label="Join a realm with an invite"><Compass size={20} /></button>
       </div>
 
       {/* ── CHANNEL / DM SIDEBAR ── */}
       <div className={styles.channelSidebar}>
         {isHome ? (
           <>
-            <div className={styles.serverHeader}><span>Direct Messages</span><Users size={16} style={{ color: 'var(--text-muted)' }} /></div>
+            <div className={styles.serverHeader}><span>Direct Messages</span><button className={styles.headerIconBtn} onClick={() => { setIsHome(true); setActiveDmUser(null); setFriendsTab('add'); setMobileNavOpen(false); }} title="Add Friend" aria-label="Add Friend"><UserPlus size={16} /></button></div>
             <div className={styles.channelList}>
               <div className={`${styles.channelItem} ${!activeDmUser ? styles.channelItemActive : ''}`} onClick={() => { setActiveDmUser(null); setMobileNavOpen(false); }}>
                 <Users size={16} className={styles.channelIcon} /> Friends
+                {pendingReceived.length > 0 && <span className={styles.mentionBadge}>{pendingReceived.length}</span>}
               </div>
               {/* Direct Messages Conversations */}
               {dmConversations.length > 0 && (
@@ -2572,14 +2685,33 @@ export default function AppPage() {
           </>
         ) : activeServer ? (
           <>
-            <div className={styles.serverHeader} onClick={() => setShowServerSettings(true)}>
-              <span>{activeServer.name}</span>
-              <Settings size={16} style={{ color: 'var(--text-muted)' }} />
+            <div style={{ position: 'relative' }}>
+              <button className={`${styles.serverHeader} ${styles.serverHeaderBtn}`} onClick={() => setShowServerMenu(v => !v)} aria-expanded={showServerMenu} aria-haspopup="menu">
+                <span>{activeServer.name}</span>
+                {showServerMenu ? <X size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {showServerMenu && (
+                <>
+                  <div className={styles.serverMenuScrim} onClick={() => setShowServerMenu(false)} />
+                  <div className={styles.serverMenu} role="menu">
+                    <button role="menuitem" className={styles.serverMenuItemAccent} onClick={() => { setShowServerMenu(false); copyInvite(activeServer); }}><UserPlus size={16} /> Invite people</button>
+                    {isServerOwner && (
+                      <>
+                        <button role="menuitem" onClick={() => { setShowServerMenu(false); setNewChannelType('TEXT'); setCreateChannelError(''); setShowCreateChannel(true); }}><Plus size={16} /> Create channel</button>
+                        <button role="menuitem" onClick={() => { setShowServerMenu(false); setServerActionError(''); setRenameServerInput(activeServer.name); setShowServerSettings(true); }}><Settings size={16} /> Realm settings</button>
+                      </>
+                    )}
+                    {!isServerOwner && (
+                      <button role="menuitem" className={styles.serverMenuItemDanger} onClick={() => { setShowServerMenu(false); leaveOrDeleteServer(); }}><DoorOpen size={16} /> Leave realm</button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
             <div className={styles.channelList}>
               <div className={styles.channelCategory}>
                 <span>Text Channels</span>
-                <Plus size={14} className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('TEXT'); setShowCreateChannel(true); }} />
+                {isServerOwner && <button className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('TEXT'); setCreateChannelError(''); setShowCreateChannel(true); }} title="Create text channel" aria-label="Create text channel"><Plus size={15} /></button>}
               </div>
               {textChannels.map(ch => (
                 <div key={ch.id} className={`${styles.channelItem} ${activeChannel?.id === ch.id && !activeVoiceChannelId ? styles.channelItemActive : ''} ${unread[ch.id] && activeChannel?.id !== ch.id ? styles.channelItemUnread : ''}`} onClick={() => { setActiveChannel(ch); setMobileNavOpen(false); }}>
@@ -2589,7 +2721,7 @@ export default function AppPage() {
               ))}
               <div className={styles.channelCategory} style={{ marginTop: 12 }}>
                 <span>Voice Channels</span>
-                <Plus size={14} className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('VOICE'); setShowCreateChannel(true); }} />
+                {isServerOwner && <button className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('VOICE'); setCreateChannelError(''); setShowCreateChannel(true); }} title="Create voice channel" aria-label="Create voice channel"><Plus size={15} /></button>}
               </div>
               {voiceChannels.map(ch => {
                 const normKey = activeServer?.name ? `${activeServer.name.toLowerCase()}:${ch.name.toLowerCase()}` : '';
@@ -2772,8 +2904,9 @@ export default function AppPage() {
               <span className={styles.friendsTitle}><Users size={18} style={{ display: 'inline', marginRight: 8 }} />Friends</span>
               <div className={styles.friendsTabs}>
                 {(['online', 'all', 'pending', 'add'] as const).map(tab => (
-                  <button key={tab} className={`${styles.friendsTab} ${friendsTab === tab ? styles.friendsTabActive : ''} ${tab === 'add' ? styles.addFriendTab : ''}`} onClick={() => setFriendsTab(tab)}>
-                    {tab === 'online' ? `Online (${onlineFriends.length})` : tab === 'all' ? `All (${friends.length})` : tab === 'pending' ? `Pending (${pendingReceived.length})` : 'Add Friend'}
+                  <button key={tab} className={`${styles.friendsTab} ${friendsTab === tab ? styles.friendsTabActive : ''} ${tab === 'add' ? styles.addFriendTab : ''}`} onClick={() => { setFriendsTab(tab); setFriendStatusMsg(null); }}>
+                    {tab === 'online' ? 'Online' : tab === 'all' ? 'All' : tab === 'pending' ? 'Pending' : <><UserPlus size={15} /> Add Friend</>}
+                    {tab === 'pending' && pendingReceived.length > 0 && <span className={styles.friendsTabBadge}>{pendingReceived.length}</span>}
                   </button>
                 ))}
               </div>
@@ -2781,34 +2914,48 @@ export default function AppPage() {
             <div className={styles.friendsList}>
               {friendsTab === 'add' ? (
                 <div className={styles.addFriendSection}>
-                  <h3>ADD FRIEND</h3>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Add a friend with their Arise Username.</p>
-                  <div className={styles.addFriendInputGroup}>
-                    <input className={styles.addFriendInput} placeholder="Enter a Username" value={addFriendInput} onChange={e => setAddFriendInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendFriendRequest()} />
-                    <button className="btn-primary" onClick={sendFriendRequest}>Send Request</button>
-                  </div>
-                  {friendStatusMsg && <div style={{ marginTop: 12, color: friendStatusMsg.error ? 'var(--red)' : 'var(--green)', fontWeight: 600 }}>{friendStatusMsg.text}</div>}
+                  <h3 className={styles.addFriendTitle}>Add a friend</h3>
+                  <p className={styles.addFriendHint}>Type their exact Arise username (or their email). Yours is <strong>@{user.username}</strong>, share it so friends can add you.</p>
+                  <form className={styles.addFriendInputGroup} onSubmit={e => { e.preventDefault(); sendFriendRequest(); }}>
+                    <input className={styles.addFriendInput} placeholder="username" value={addFriendInput} onChange={e => { setAddFriendInput(e.target.value); setFriendStatusMsg(null); }} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="Username" />
+                    <button type="submit" className="btn-primary" disabled={!addFriendInput.trim()}>Send request</button>
+                  </form>
+                  {friendStatusMsg && <div role="status" className={friendStatusMsg.error ? styles.addFriendError : styles.addFriendOk}>{friendStatusMsg.text}</div>}
                 </div>
               ) : friendsTab === 'pending' ? (
                 <div>
-                  <h4 className={styles.memberCategory}>Incoming ({pendingReceived.length})</h4>
+                  <h4 className={styles.memberCategory}>Incoming — {pendingReceived.length}</h4>
                   {pendingReceived.map(req => (
                     <div key={req.id} className={styles.friendItem}>
-                      <div className={styles.friendAvatar} style={req.sender.avatarUrl ? { backgroundImage: `url(${req.sender.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}>
+                      <div className={styles.friendAvatar} onClick={() => setSelectedUserForProfile(req.sender)} style={req.sender.avatarUrl ? { backgroundImage: `url(${req.sender.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}>
                         {!req.sender.avatarUrl && req.sender.username.charAt(0).toUpperCase()}
                       </div>
-                      <div className={styles.friendInfo}><div className={styles.friendName}>{req.sender.username}</div><div className={styles.friendStatusText}>Incoming Friend Request</div></div>
+                      <div className={styles.friendInfo}><div className={styles.friendName}>{req.sender.displayName || req.sender.username}</div><div className={styles.friendStatusText}>@{req.sender.username} wants to be friends</div></div>
                       <div className={styles.friendActions}>
-                        <button className={styles.friendActionBtn} style={{ background: 'var(--green)', color: '#000' }} onClick={() => handleFriendRequestAction(req.id, 'ACCEPT')}><Check size={18} /></button>
-                        <button className={styles.friendActionBtn} style={{ background: 'rgba(237,66,69,0.2)', color: 'var(--red)' }} onClick={() => handleFriendRequestAction(req.id, 'REJECT')}><X size={18} /></button>
+                        <button className={styles.friendAcceptBtn} onClick={() => handleFriendRequestAction(req.id, 'ACCEPT')}><Check size={16} /> Accept</button>
+                        <button className={styles.friendIgnoreBtn} onClick={() => handleFriendRequestAction(req.id, 'REJECT')}><X size={16} /> Ignore</button>
                       </div>
                     </div>
                   ))}
-                  {pendingReceived.length === 0 && <div className={styles.emptyState}><p>No pending requests</p></div>}
+                  {pendingReceived.length === 0 && <p className={styles.friendsEmptyLine}>No one is waiting on you.</p>}
+
+                  <h4 className={styles.memberCategory} style={{ marginTop: 20 }}>Sent — {pendingSent.length}</h4>
+                  {pendingSent.map(req => (
+                    <div key={req.id} className={styles.friendItem}>
+                      <div className={styles.friendAvatar} onClick={() => setSelectedUserForProfile(req.receiver)} style={req.receiver.avatarUrl ? { backgroundImage: `url(${req.receiver.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}>
+                        {!req.receiver.avatarUrl && req.receiver.username.charAt(0).toUpperCase()}
+                      </div>
+                      <div className={styles.friendInfo}><div className={styles.friendName}>{req.receiver.displayName || req.receiver.username}</div><div className={styles.friendStatusText}>Waiting for @{req.receiver.username}</div></div>
+                      <div className={styles.friendActions}>
+                        <button className={styles.friendIgnoreBtn} onClick={() => removeFriend(req.receiver, 'cancel')}><X size={16} /> Cancel</button>
+                      </div>
+                    </div>
+                  ))}
+                  {pendingSent.length === 0 && <p className={styles.friendsEmptyLine}>No requests sent.</p>}
                 </div>
               ) : (
                 <div>
-                  <h4 className={styles.memberCategory}>{friendsTab === 'online' ? `Online — ${onlineFriends.length}` : `All Friends — ${friends.length}`}</h4>
+                  <h4 className={styles.memberCategory}>{friendsTab === 'online' ? `Online — ${onlineFriends.length}` : `All friends — ${friends.length}`}</h4>
                   {(friendsTab === 'online' ? onlineFriends : friends).map(f => (
                     <div key={f.id} className={styles.friendItem}>
                       <div className={styles.friendAvatar} style={f.avatarUrl ? { backgroundImage: `url(${f.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}} onClick={() => openDirectMessage(f)}>
@@ -2816,17 +2963,34 @@ export default function AppPage() {
                         <div className={styles.statusDot} style={{ background: isUserOnline(f.id) ? 'var(--green)' : 'var(--text-muted)' }} />
                       </div>
                       <div className={styles.friendInfo} onClick={() => openDirectMessage(f)}>
-                        <div className={styles.friendName}>{f.username}</div>
-                        <div className={styles.friendStatusText}>{isUserOnline(f.id) ? '● Online' : '● Offline'}</div>
+                        <div className={styles.friendName}>{f.displayName || f.username}</div>
+                        <div className={styles.friendStatusText}>{isUserOnline(f.id) ? 'Online' : 'Offline'} · @{f.username}</div>
                       </div>
                       <div className={styles.friendActions}>
-                        <button className={styles.friendActionBtn} onClick={() => openDirectMessage(f)} title="Message"><MessageSquare size={16} /></button>
-                        <button className={styles.friendActionBtn} onClick={() => startCall(f, 'voice')} title="Voice Call"><Phone size={16} /></button>
-                        <button className={styles.friendActionBtn} onClick={() => startCall(f, 'video')} title="Video Call"><Video size={16} /></button>
+                        <button className={styles.friendActionBtn} onClick={() => openDirectMessage(f)} title="Message" aria-label="Message"><MessageSquare size={16} /></button>
+                        <button className={styles.friendActionBtn} onClick={() => startCall(f, 'voice')} title="Voice call" aria-label="Voice call"><Phone size={16} /></button>
+                        <button className={styles.friendActionBtn} onClick={() => startCall(f, 'video')} title="Video call" aria-label="Video call"><Video size={16} /></button>
+                        <button className={styles.friendActionBtn} onClick={() => removeFriend(f, 'remove')} title="Remove friend" aria-label="Remove friend"><UserMinus size={16} /></button>
                       </div>
                     </div>
                   ))}
-                  {friends.length === 0 && <div className={styles.emptyState}><Users size={48} className={styles.emptyStateIcon} /><h3>No Friends Yet</h3><p>Click Add Friend to get started!</p></div>}
+                  {(friendsTab === 'online' ? onlineFriends : friends).length === 0 && (
+                    <div className={styles.emptyState}>
+                      <Users size={48} className={styles.emptyStateIcon} />
+                      <h3>{friends.length === 0 ? 'No friends yet' : 'No one is online'}</h3>
+                      <p>{friends.length === 0 ? 'Add someone by their username to start talking.' : 'Your friends will show here when they come online.'}</p>
+                      {friends.length === 0 && <button className="btn-primary" style={{ marginTop: 12 }} onClick={() => setFriendsTab('add')}><UserPlus size={15} /> Add Friend</button>}
+                      {servers.length === 0 && (
+                        <div className={styles.realmPrompt}>
+                          <p>You are not in any realm yet.</p>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <button className="btn-primary" onClick={() => { setAddServerTab('create'); setShowCreateServer(true); }}><Plus size={15} /> Create a realm</button>
+                            <button className="btn-secondary" onClick={() => { setAddServerTab('join'); setShowCreateServer(true); }}><Compass size={15} /> Join with invite</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3075,102 +3239,40 @@ export default function AppPage() {
         )}
       </AnimatePresence>
 
-      {/* ── SETTINGS MODAL ── */}
-      <AnimatePresence>
-        {showSettings && (
-          <motion.div className={styles.settingsOverlay} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <button className={styles.settingsClose} onClick={() => setShowSettings(false)} title="Close (Esc)"><X size={20} /></button>
-            <div className={styles.settingsSidebar}>
-              <div className={styles.settingsNav}>
-                <div className={styles.settingsCategory}>User Settings</div>
-                <button className={`${styles.settingsItem} ${settingsTab === 'account' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('account')}>My Account</button>
-                <button className={`${styles.settingsItem} ${settingsTab === 'profile' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('profile')}>Profile</button>
-                <div className={styles.settingsCategory} style={{ marginTop: 16 }}>App Settings</div>
-                <button className={`${styles.settingsItem} ${settingsTab === 'appearance' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('appearance')}>Appearance</button>
-                <button className={`${styles.settingsItem} ${settingsTab === 'voice' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('voice')}>Voice & Video</button>
-                <button className={`${styles.settingsItem} ${settingsTab === 'notifications' ? styles.settingsItemActive : ''}`} onClick={() => setSettingsTab('notifications')}>Notifications</button>
-                <div className={styles.settingsDivider} />
-                <div className={styles.settingsCategory}>Arise Info</div>
-                <button className={`${styles.settingsItem}`} onClick={() => { window.open('/download', '_blank'); }}>Get the app</button>
-                <button className={`${styles.settingsItem}`} onClick={() => { alert('Arise v1.0.0 — Built with love 💜'); }}>About Arise</button>
-                <div className={styles.settingsDivider} />
-                <button className={`${styles.settingsItem} ${styles.settingsItemDanger}`} onClick={handleLogout}><LogOut size={14} style={{ display: 'inline', marginRight: 6 }} />Log Out</button>
-              </div>
-            </div>
-            <div className={`${styles.settingsContent} ${settingsTab === 'profile' ? styles.settingsContentWide : ''}`}>
+      {/* ── SETTINGS ── */}
+      {showSettings && (
+        <SettingsShell
+          active={settingsTab}
+          onSelect={setSettingsTab}
+          onClose={closeSettings}
+          wide={settingsTab === 'profile'}
+          sections={[
+            { label: 'You', items: [
+              { id: 'account', label: 'My Account', icon: <UserCheck size={16} /> },
+              { id: 'profile', label: 'Profile', icon: <Pencil size={16} /> },
+            ] },
+            { label: 'App', items: [
+              { id: 'appearance', label: 'Appearance', icon: <Palette size={16} /> },
+              { id: 'voice', label: 'Voice & Video', icon: <Mic size={16} /> },
+              { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
+            ] },
+            { label: 'Arise', items: [
+              { id: 'download', label: 'Get the app', icon: <Download size={16} />, onClick: () => window.open('/download', '_blank') },
+              { id: 'logout', label: 'Log out', icon: <LogOut size={16} />, danger: true, onClick: handleLogout },
+            ] },
+          ]}
+        >
               {settingsTab === 'account' && (
-                <>
-                  <h2 className={styles.settingsTitle}>My Account</h2>
-                  {/* Profile Card */}
-                  <div className={styles.settingsProfileCard}>
-                    <div className={styles.settingsBannerPreview} style={editBannerUrl ? { backgroundImage: `url(${editBannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}} />
-                    <div className={styles.settingsAvatarWrapper}>
-                      <div className={styles.settingsAvatar} style={editAvatarUrl ? { backgroundImage: `url(${editAvatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}>
-                        {!editAvatarUrl && user.username.charAt(0).toUpperCase()}
-                      </div>
-                      <div className={styles.settingsOnlineDot} />
-                    </div>
-                    <div className={styles.settingsProfileInfo}>
-                      <div className={styles.settingsProfileName}>{user.username}</div>
-                      <div className={styles.settingsProfileEmail}>{user.email}</div>
-                    </div>
-                  </div>
-                  {profileSaveMsg && <div style={{ color: 'var(--green)', marginBottom: 16, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}><Check size={16} />{profileSaveMsg}</div>}
-                  <div className={styles.settingsSection}>
-                    <div className={styles.settingsSectionTitle}>Account Info</div>
-                    <div className={styles.settingsInfoRow}>
-                      <span className={styles.settingsInfoLabel}>Username</span>
-                      <span className={styles.settingsInfoValue}>@{user.username}</span>
-                    </div>
-                    <div className={styles.settingsInfoRow}>
-                      <span className={styles.settingsInfoLabel}>Email</span>
-                      <span className={styles.settingsInfoValue}>{user.email}</span>
-                    </div>
-                    <div className={styles.settingsInfoRow}>
-                      <span className={styles.settingsInfoLabel}>Account ID</span>
-                      <span className={styles.settingsInfoValue} style={{ fontFamily: 'monospace', fontSize: '0.8rem', opacity: 0.7 }}>{user.id}</span>
-                    </div>
-                  </div>
-                </>
+                <AccountPanel user={user} onEditProfile={() => setSettingsTab('profile')} />
               )}
 
               {settingsTab === 'profile' && (
                 <>
-                  <h2 className={styles.settingsTitle}>Edit Profile</h2>
                   <ProfileEditor profile={user} token={token} onSaved={updated => applySavedProfile(updated as User)} />
                 </>
               )}
 
-              {settingsTab === 'appearance' && (
-
-                <>
-                  <h2 className={styles.settingsTitle}>Appearance</h2>
-                  <div className={styles.settingsSection}>
-                    <div className={styles.settingsSectionTitle}>Theme</div>
-                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                      {[{ name: 'Dark', bg: '#09090b', accent: '#6366f1' }, { name: 'AMOLED', bg: '#000000', accent: '#6366f1' }, { name: 'Midnight', bg: '#0d1117', accent: '#58a6ff' }].map(t => (
-                        <div key={t.name} style={{ padding: '12px 20px', borderRadius: 8, background: t.bg, border: `2px solid ${t.accent}`, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minWidth: 80 }}>
-                          <div style={{ width: 32, height: 32, borderRadius: '50%', background: t.accent }} />
-                          <span style={{ fontSize: '0.8rem', color: '#fff' }}>{t.name}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <div style={{ marginTop: 8, fontSize: '0.8rem', color: 'var(--text-muted)' }}>Currently using Dark theme. Custom theme switching coming soon!</div>
-                  </div>
-                  <div className={styles.settingsSection}>
-                    <div className={styles.settingsSectionTitle}>Message Display</div>
-                    <div className={styles.settingsToggleRow}>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>Compact Mode</div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Make messages smaller and more compact</div>
-                      </div>
-                      <div style={{ width: 44, height: 24, background: 'var(--border)', borderRadius: 12, position: 'relative', cursor: 'pointer', opacity: 0.5 }}>
-                        <div style={{ width: 18, height: 18, background: '#fff', borderRadius: '50%', position: 'absolute', top: 3, left: 3, transition: 'left 0.2s' }} />
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
+              {settingsTab === 'appearance' && <AppearancePanel />}
 
               {settingsTab === 'voice' && (
                 <>
@@ -3360,28 +3462,50 @@ export default function AppPage() {
                   </div>
                 </>
               )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </SettingsShell>
+      )}
 
       {/* ── SERVER SETTINGS MODAL ── */}
       <AnimatePresence>
         {showServerSettings && activeServer && (
           <motion.div className={styles.modalOverlay} onClick={() => setShowServerSettings(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className={styles.modal} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
-              <h2 className={styles.modalTitle}>Server Settings</h2>
-              <p className={styles.modalSubtitle}>{activeServer.name}</p>
-              <div style={{ marginBottom: 20 }}>
-                <label className={styles.settingsLabel}>Invite Code</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input className={styles.modalInput} value={activeServer.inviteCode || 'No invite code'} readOnly style={{ flex: 1 }} />
-                  <button className="btn-secondary" onClick={() => { navigator.clipboard.writeText(activeServer.inviteCode || ''); }}>Copy</button>
-                </div>
+            <motion.div className={`${styles.modal} ${styles.realmModal}`} data-settings-modal="open" onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <button className={styles.modalCloseX} onClick={() => setShowServerSettings(false)} aria-label="Close"><X size={18} /></button>
+              <h2 className={styles.modalTitle}>Realm settings</h2>
+
+              <label className={styles.settingsLabel} htmlFor="realm-name">Realm name</label>
+              <form style={{ display: 'flex', gap: 8 }} onSubmit={async e => { e.preventDefault(); if (await patchServer({ name: renameServerInput })) showToast('Realm renamed'); }}>
+                <input id="realm-name" className={styles.modalInput} value={renameServerInput} onChange={e => setRenameServerInput(e.target.value)} maxLength={48} style={{ flex: 1, marginBottom: 0 }} />
+                <button type="submit" className="btn-primary" disabled={renameServerInput.trim() === activeServer.name || renameServerInput.trim().length < 2}>Save</button>
+              </form>
+
+              <label className={styles.settingsLabel} style={{ marginTop: 18 }}>Invite link</label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className={styles.modalInput} value={activeServer.inviteCode ? inviteLink(activeServer) : 'No invite link'} readOnly style={{ flex: '1 1 220px', marginBottom: 0 }} onFocus={e => e.currentTarget.select()} />
+                <button className="btn-primary" onClick={() => copyInvite(activeServer)}><Copy size={14} /> Copy</button>
+                <button className="btn-secondary" onClick={async () => { if (window.confirm('Make a new invite link? The old link stops working.') && await patchServer({ resetInvite: true })) showToast('New invite link made'); }}>New link</button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <button className="btn-primary" onClick={() => { setShowServerSettings(false); setShowCreateChannel(true); }}><Plus size={16} /> Create Channel</button>
-                <button className="btn-secondary" onClick={() => setShowServerSettings(false)}>Close</button>
+
+              <label className={styles.settingsLabel} style={{ marginTop: 18 }}>Channels</label>
+              <div className={styles.realmChannelList}>
+                {channels.map(ch => (
+                  <div key={ch.id} className={styles.realmChannelRow}>
+                    {ch.type === 'TEXT' ? <Hash size={15} /> : <Volume2 size={15} />}
+                    <span>{ch.name}</span>
+                    <button onClick={() => deleteChannel(ch)} title={`Delete ${ch.name}`} aria-label={`Delete ${ch.name}`} disabled={channels.length <= 1}><Trash2 size={14} /></button>
+                  </div>
+                ))}
+              </div>
+              <button className="btn-secondary" style={{ marginTop: 8 }} onClick={() => { setShowServerSettings(false); setNewChannelType('TEXT'); setCreateChannelError(''); setShowCreateChannel(true); }}><Plus size={14} /> Create channel</button>
+
+              {serverActionError && <div className={styles.formError} role="alert">{serverActionError}</div>}
+
+              <div className={styles.dangerZone}>
+                <div>
+                  <strong>Delete this realm</strong>
+                  <p>Removes every channel and message for everyone.</p>
+                </div>
+                <button className={styles.dangerBtn} onClick={leaveOrDeleteServer}><Trash2 size={14} /> Delete realm</button>
               </div>
             </motion.div>
           </motion.div>
@@ -3420,18 +3544,17 @@ export default function AppPage() {
                       <button className="btn-secondary" style={{ width: '100%', padding: '8px 0', fontSize: '0.82rem', color: '#a78bfa', background: 'rgba(167,139,250,0.1)', border: '1px solid rgba(167,139,250,0.3)', cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                         <UserPlus size={14} /> Friend Request Sent
                       </button>
+                    ) : pendingReceived.some(p => p.senderId === selectedUserForProfile.id) ? (
+                      <button className="btn-primary" style={{ width: '100%', padding: '8px 0', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} onClick={() => {
+                        const req = pendingReceived.find(p => p.senderId === selectedUserForProfile.id);
+                        if (req) handleFriendRequestAction(req.id, 'ACCEPT');
+                      }}>
+                        <Check size={14} /> Accept friend request
+                      </button>
                     ) : (
-                      <button className="btn-primary" style={{ width: '100%', padding: '8px 0', fontSize: '0.82rem', background: 'linear-gradient(135deg, #a855f7 0%, #6366f1 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} onClick={() => {
-                        fetch('/api/friends', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                          body: JSON.stringify({ userId: selectedUserForProfile.id }),
-                        }).then(r => r.json()).then(data => {
-                          if (data.success) {
-                            fetchFriends();
-                            if (data.targetUser?.id) socket?.emit('send-friend-request', { targetUserId: data.targetUser.id, friendship: data.friendship });
-                          }
-                        });
+                      <button className="btn-primary" style={{ width: '100%', padding: '8px 0', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} onClick={async () => {
+                        const r = await requestFriend({ userId: selectedUserForProfile.id });
+                        if (r) showToast('error' in r ? r.error : r.text, 'error' in r);
                       }}>
                         <UserPlus size={14} /> Add Friend
                       </button>
@@ -3455,41 +3578,43 @@ export default function AppPage() {
                   style={{ flex: 1 }}
                   onClick={() => setAddServerTab('create')}
                 >
-                  <Plus size={14} /> Create Server
+                  <Plus size={14} /> Create
                 </button>
                 <button
                   className={addServerTab === 'join' ? 'btn-primary' : 'btn-secondary'}
                   style={{ flex: 1 }}
                   onClick={() => setAddServerTab('join')}
                 >
-                  <Link size={14} /> Join Server
+                  <Link size={14} /> Join
                 </button>
               </div>
 
               {addServerTab === 'create' ? (
                 <>
-                  <h2 className={styles.modalTitle}>Create a Server</h2>
-                  <p className={styles.modalSubtitle}>Your server is where you and your friends hang out.</p>
+                  <h2 className={styles.modalTitle}>Create a realm</h2>
+                  <p className={styles.modalSubtitle}>A realm is your own place for friends: text channels, voice and streams.</p>
                   <input
                     className={styles.modalInput}
-                    placeholder="Server name (e.g. My Awesome Club)"
+                    placeholder={`${user.displayName || user.username}'s realm`}
+                    maxLength={48}
                     value={newServerName}
-                    onChange={e => setNewServerName(e.target.value)}
+                    onChange={e => { setNewServerName(e.target.value); setCreateServerError(''); }}
                     onKeyDown={e => e.key === 'Enter' && createServer()}
                     autoFocus
                   />
+                  {createServerError && <div className={styles.formError} role="alert">{createServerError}</div>}
                   <div className={styles.modalActions}>
                     <button className="btn-secondary" onClick={() => setShowCreateServer(false)}>Cancel</button>
-                    <button className="btn-primary" onClick={createServer}>Create Server</button>
+                    <button className="btn-primary" onClick={createServer} disabled={newServerName.trim().length < 2}>Create realm</button>
                   </div>
                 </>
               ) : (
                 <>
-                  <h2 className={styles.modalTitle}>Join a Server</h2>
-                  <p className={styles.modalSubtitle}>Enter an invite code or link below to join an existing server.</p>
+                  <h2 className={styles.modalTitle}>Join a realm</h2>
+                  <p className={styles.modalSubtitle}>Paste the invite link or code a friend sent you.</p>
                   <input
                     className={styles.modalInput}
-                    placeholder="e.g. abc12345 or https://arise.app/invite/abc12345"
+                    placeholder="abc12345 or a full invite link"
                     value={joinInviteInput}
                     onChange={e => { setJoinInviteInput(e.target.value); setJoinServerError(''); }}
                     onKeyDown={e => e.key === 'Enter' && joinServerByCode(joinInviteInput)}
@@ -3498,7 +3623,7 @@ export default function AppPage() {
                   {joinServerError && <div style={{ color: '#ed4245', fontSize: '0.85rem', marginTop: 6, fontWeight: 600 }}>{joinServerError}</div>}
                   <div className={styles.modalActions}>
                     <button className="btn-secondary" onClick={() => setShowCreateServer(false)}>Cancel</button>
-                    <button className="btn-primary" onClick={() => joinServerByCode(joinInviteInput)}>Join Server</button>
+                    <button className="btn-primary" onClick={() => joinServerByCode(joinInviteInput)} disabled={!joinInviteInput.trim()}>Join realm</button>
                   </div>
                 </>
               )}
@@ -3513,18 +3638,27 @@ export default function AppPage() {
         {showCreateChannel && (
           <motion.div className={styles.modalOverlay} onClick={() => setShowCreateChannel(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <motion.div className={styles.modal} onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
-              <h2 className={styles.modalTitle}>Create Channel</h2>
+              <h2 className={styles.modalTitle}>Create channel</h2>
               <p className={styles.modalSubtitle}>in {activeServer?.name}</p>
               <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
                 <button className={newChannelType === 'TEXT' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1 }} onClick={() => setNewChannelType('TEXT')}><Hash size={14} /> Text</button>
                 <button className={newChannelType === 'VOICE' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1 }} onClick={() => setNewChannelType('VOICE')}><Volume2 size={14} /> Voice</button>
               </div>
-              <input className={styles.modalInput} placeholder="channel-name" value={newChannelName} onChange={e => setNewChannelName(e.target.value.toLowerCase().replace(/\s/g, '-'))} onKeyDown={e => e.key === 'Enter' && createChannel()} autoFocus />
+              <input className={styles.modalInput} placeholder={newChannelType === 'TEXT' ? 'new-channel' : 'Voice room'} maxLength={40} value={newChannelName} onChange={e => { setNewChannelName(newChannelType === 'TEXT' ? e.target.value.toLowerCase().replace(/\s/g, '-') : e.target.value); setCreateChannelError(''); }} onKeyDown={e => e.key === 'Enter' && createChannel()} autoFocus />
+              {createChannelError && <div className={styles.formError} role="alert">{createChannelError}</div>}
               <div className={styles.modalActions}>
                 <button className="btn-secondary" onClick={() => setShowCreateChannel(false)}>Cancel</button>
-                <button className="btn-primary" onClick={createChannel}>Create Channel</button>
+                <button className="btn-primary" onClick={createChannel} disabled={!newChannelName.trim()}>Create channel</button>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {appToast && (
+          <motion.div className={`${styles.appToast} ${appToast.error ? styles.appToastError : ''}`} role="status" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }} onClick={() => setAppToast(null)}>
+            {appToast.text}
           </motion.div>
         )}
       </AnimatePresence>
