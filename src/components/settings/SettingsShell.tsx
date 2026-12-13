@@ -22,6 +22,8 @@ interface Props {
   /** Shown above the nav: who is signed in. */
   header?: ReactNode;
   wide?: boolean;
+  /** Phones: open straight on the active page instead of the list (used by direct links like Shop). */
+  startOnPage?: boolean;
   children: ReactNode;
 }
 
@@ -29,8 +31,8 @@ interface Props {
  * Full-screen settings. Esc or the close button exits from anywhere.
  * On phones the nav and the page are two screens: pick a page, then Back returns to the list.
  */
-export default function SettingsShell({ sections, active, onSelect, onClose, header, wide, children }: Props) {
-  const [mobilePage, setMobilePage] = useState(false);
+export default function SettingsShell({ sections, active, onSelect, onClose, header, wide, startOnPage, children }: Props) {
+  const [mobilePage, setMobilePage] = useState(Boolean(startOnPage));
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {

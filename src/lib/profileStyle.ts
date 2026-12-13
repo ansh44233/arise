@@ -20,6 +20,16 @@ export interface Unlockable {
   name: string;
   minLevel: number;
   description: string;
+  /** Sold in the shop for this many Shards. */
+  price?: number;
+  /** Comes with the Ascend plan. */
+  premium?: boolean;
+}
+
+/** What the user owns beyond their level: bought items and the Ascend plan. */
+export interface Access {
+  owned?: readonly string[];
+  premium?: boolean;
 }
 
 export const FRAMES: readonly Unlockable[] = [
@@ -28,6 +38,11 @@ export const FRAMES: readonly Unlockable[] = [
   { id: 'gilt', name: 'Gilded', minLevel: 5, description: 'A gold frame with four gems.' },
   { id: 'runes', name: 'Runic circle', minLevel: 10, description: 'Slowly turning runes.' },
   { id: 'shard', name: 'Shard crown', minLevel: 20, description: 'Crystal shards orbit your picture.' },
+  { id: 'moon', name: 'Moonlit halo', minLevel: 1, price: 400, description: 'A pale crescent rests on your picture.' },
+  { id: 'thorn', name: 'Thornwreath', minLevel: 1, price: 600, description: 'Spriggan vines with tiny glowing buds.' },
+  { id: 'flame', name: 'Dragonfire', minLevel: 1, price: 900, description: 'A ring of living fire.' },
+  { id: 'prism', name: 'Prism', minLevel: 1, price: 1200, description: 'Every colour of the six shards, turning.' },
+  { id: 'eclipse', name: 'Eclipse', minLevel: 1, premium: true, description: 'A black sun with a burning corona. Ascend only.' },
 ];
 
 export const EFFECTS: readonly Unlockable[] = [
@@ -37,6 +52,10 @@ export const EFFECTS: readonly Unlockable[] = [
   { id: 'embers', name: 'Embers', minLevel: 5, description: 'Sparks rising from below.' },
   { id: 'stars', name: 'Starfall', minLevel: 8, description: 'Twinkling stars.' },
   { id: 'storm', name: 'Storm', minLevel: 15, description: 'Rain and flashes of lightning.' },
+  { id: 'snow', name: 'Snowfall', minLevel: 1, price: 400, description: 'Soft snow drifting across your card.' },
+  { id: 'fireflies', name: 'Fireflies', minLevel: 1, price: 600, description: 'Warm lights wandering in the dark.' },
+  { id: 'aurora', name: 'Aurora', minLevel: 1, price: 900, description: 'Northern lights in your colours.' },
+  { id: 'galaxy', name: 'Galaxy', minLevel: 1, premium: true, description: 'A slowly turning galaxy. Ascend only.' },
 ];
 
 export const TITLES: readonly Unlockable[] = [
@@ -46,6 +65,10 @@ export const TITLES: readonly Unlockable[] = [
   { id: 'realm-warden', name: 'Realm Warden', minLevel: 10, description: 'Reached level 10.' },
   { id: 'stormcaller', name: 'Stormcaller', minLevel: 15, description: 'Reached level 15.' },
   { id: 'veyra-legend', name: 'Legend of Veyra', minLevel: 25, description: 'Reached level 25.' },
+  { id: 'night-merchant', name: 'Night Merchant', minLevel: 1, price: 200, description: 'Bought in the shop.' },
+  { id: 'shard-collector', name: 'Shard Collector', minLevel: 1, price: 350, description: 'Bought in the shop.' },
+  { id: 'voice-of-veyra', name: 'Voice of Veyra', minLevel: 1, price: 600, description: 'Bought in the shop.' },
+  { id: 'ascended', name: 'Ascended', minLevel: 1, premium: true, description: 'Ascend members only.' },
 ];
 
 /** Banner choices when no picture is uploaded. "class" shows the art of the user's class. */
@@ -60,7 +83,14 @@ export const BANNER_PRESETS: readonly { id: string; name: string; image: string 
   { id: 'scene-6', name: 'The calling', image: '/art/story/scene-6.webp' },
 ];
 
-export function isUnlocked(item: Unlockable, level: number): boolean {
+/** Whether the item is sold or given rather than earned by level. */
+export function isShopItem(item: Unlockable): boolean {
+  return item.price !== undefined || Boolean(item.premium);
+}
+
+export function isUnlocked(item: Unlockable, level: number, access: Access = {}): boolean {
+  if (item.premium) return Boolean(access.premium) || Boolean(access.owned?.includes(item.id));
+  if (item.price !== undefined) return Boolean(access.owned?.includes(item.id));
   return level >= item.minLevel;
 }
 
@@ -110,11 +140,15 @@ function image(v: unknown, field: string, dataMax: number): string | null {
   return v;
 }
 
-function unlockable(v: unknown, list: readonly Unlockable[], level: number, field: string): string | null {
+function unlockable(v: unknown, list: readonly Unlockable[], level: number, access: Access, field: string): string | null {
   if (v === null || v === '') return null;
   const item = typeof v === 'string' ? findItem(list, v) : undefined;
   if (!item) throw new Error(`Unknown ${field}`);
-  if (!isUnlocked(item, level)) throw new Error(`${item.name} unlocks at level ${item.minLevel}`);
+  if (!isUnlocked(item, level, access)) {
+    if (item.premium) throw new Error(`${item.name} comes with Ascend`);
+    if (item.price !== undefined) throw new Error(`Buy ${item.name} in the shop first`);
+    throw new Error(`${item.name} unlocks at level ${item.minLevel}`);
+  }
   return item.id;
 }
 
@@ -122,7 +156,7 @@ function unlockable(v: unknown, list: readonly Unlockable[], level: number, fiel
  * Checks a profile update against the limits and the user's level.
  * Only fields present in the input are returned. Throws an Error with a user-facing message when invalid.
  */
-export function validateProfileUpdate(input: ProfileInput, level: number): ProfileUpdate {
+export function validateProfileUpdate(input: ProfileInput, level: number, access: Access = {}): ProfileUpdate {
   const out: ProfileUpdate = {};
   if (input.displayName !== undefined) out.displayName = text(input.displayName, PROFILE_LIMITS.displayName, 'Display name');
   if (input.pronouns !== undefined) out.pronouns = text(input.pronouns, PROFILE_LIMITS.pronouns, 'Pronouns');
@@ -135,9 +169,9 @@ export function validateProfileUpdate(input: ProfileInput, level: number): Profi
     if (typeof v !== 'string' || !HEX.test(v)) throw new Error('Colours must look like #a1b2c3');
     out[key] = v.toLowerCase();
   }
-  if (input.profileFrame !== undefined) out.profileFrame = unlockable(input.profileFrame, FRAMES, level, 'frame');
-  if (input.profileEffect !== undefined) out.profileEffect = unlockable(input.profileEffect, EFFECTS, level, 'effect');
-  if (input.profileTitle !== undefined) out.profileTitle = unlockable(input.profileTitle, TITLES, level, 'title');
+  if (input.profileFrame !== undefined) out.profileFrame = unlockable(input.profileFrame, FRAMES, level, access, 'frame');
+  if (input.profileEffect !== undefined) out.profileEffect = unlockable(input.profileEffect, EFFECTS, level, access, 'effect');
+  if (input.profileTitle !== undefined) out.profileTitle = unlockable(input.profileTitle, TITLES, level, access, 'title');
   if (input.bannerPreset !== undefined) {
     const v = input.bannerPreset;
     if (v === null || v === '') out.bannerPreset = null;

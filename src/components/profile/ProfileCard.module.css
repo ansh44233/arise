@@ -279,7 +279,110 @@
 @keyframes rain { to { transform: translateY(640px) translateX(-120px); } }
 @keyframes flash { 0%, 91%, 93%, 100% { opacity: 0; } 92%, 94% { opacity: 1; } }
 
+/* ── Shop frames ── */
+.frame_moon .avatar { box-shadow: 0 0 0 2px #dfe6ff, 0 0 24px rgba(200, 215, 255, 0.55); }
+.moon {
+  position: absolute;
+  top: calc(var(--size) * -0.12);
+  right: calc(var(--size) * -0.06);
+  width: calc(var(--size) * 0.42);
+  height: calc(var(--size) * 0.42);
+  border-radius: 50%;
+  box-shadow: inset calc(var(--size) * -0.08) calc(var(--size) * 0.05) 0 0 #f4f1d8;
+  filter: drop-shadow(0 0 6px rgba(255, 248, 200, 0.8));
+  rotate: -20deg;
+  z-index: 2;
+  pointer-events: none;
+}
+.frame_thorn .avatar { box-shadow: 0 0 0 3px #2f5a2a, 0 0 0 5px #5f8f3a, 0 0 16px rgba(120, 220, 110, 0.35); }
+.buds { position: absolute; inset: -6px; pointer-events: none; z-index: 1; }
+.buds i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-radius: 50% 0;
+  background: radial-gradient(circle at 30% 30%, #f2ffd0, #7fd35b);
+  box-shadow: 0 0 6px #9cff7a;
+  transform: rotate(calc(var(--k) * 45deg + 10deg)) translateY(calc(var(--size) * -0.5 - 2px));
+  animation: bud 3s ease-in-out calc(var(--k) * -0.4s) infinite;
+}
+@keyframes bud { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+  animation: spin 6s linear infinite;
+}
+.frame_flame .ring { background: conic-gradient(#ff3d00, #ffb300, #ff6d00, #ffe082, #ff3d00); filter: drop-shadow(0 0 8px #ff6d00); }
+.frame_flame .avatar { box-shadow: 0 0 22px rgba(255, 110, 0, 0.45); }
+.frame_prism .ring { background: conic-gradient(#7fd35b, #ffd36e, #ff6b5a, #b48cff, #3ad1c9, #7fb2ff, #7fd35b); filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.5)); animation-duration: 9s; }
+.frame_eclipse .ring { inset: -9px; background: conic-gradient(from 0deg, #fff3c4, #ffb547 20%, transparent 35%, #ffcf70 55%, transparent 70%, #fff3c4); filter: blur(1px) drop-shadow(0 0 12px #ffb547); animation-duration: 12s; }
+.frame_eclipse .avatar { border-color: #000; box-shadow: 0 0 0 2px #000, 0 0 30px rgba(255, 190, 90, 0.6); }
+
+/* ── Shop effects ── */
+.fx_snow i {
+  top: -10px;
+  width: calc(4px * var(--s) + 2px);
+  height: calc(4px * var(--s) + 2px);
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.85;
+  animation: fall calc(var(--d) * 1.8) linear var(--delay) infinite;
+}
+.fx_fireflies i {
+  top: calc(20% + var(--x) * 0.6);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff7a8;
+  box-shadow: 0 0 8px #ffe066, 0 0 16px #ffcc00;
+  animation: wander calc(var(--d) * 1.2) ease-in-out var(--delay) infinite alternate, twinkle 2.4s ease-in-out var(--delay) infinite;
+}
+@keyframes wander { from { transform: translate(0, 0); } to { transform: translate(30px, -40px); } }
+.fx_aurora::before, .fx_galaxy::before {
+  content: '';
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+}
+.fx_aurora::before {
+  background:
+    radial-gradient(40% 25% at 30% 20%, color-mix(in srgb, var(--aura) 55%, transparent), transparent 70%),
+    radial-gradient(35% 20% at 70% 30%, rgba(80, 255, 200, 0.35), transparent 70%),
+    radial-gradient(30% 18% at 50% 12%, rgba(150, 120, 255, 0.35), transparent 70%);
+  filter: blur(10px);
+  mix-blend-mode: screen;
+  animation: aurora 9s ease-in-out infinite alternate;
+}
+@keyframes aurora { from { transform: translateX(-8%) skewX(-6deg); } to { transform: translateX(8%) skewX(6deg); } }
+.fx_aurora i { display: none; }
+.fx_galaxy::before {
+  background: conic-gradient(from 0deg at 50% 40%, transparent, rgba(180, 140, 255, 0.28), transparent 25%, rgba(120, 200, 255, 0.25), transparent 50%, rgba(255, 170, 220, 0.25), transparent 75%);
+  -webkit-mask: radial-gradient(circle at 50% 40%, #000 0, transparent 60%);
+  mask: radial-gradient(circle at 50% 40%, #000 0, transparent 60%);
+  animation: spin 30s linear infinite;
+  mix-blend-mode: screen;
+}
+.fx_galaxy i {
+  top: calc(var(--x) * 0.9);
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px #fff;
+  animation: twinkle calc(var(--d) * 0.4) ease-in-out var(--delay) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .ring, .buds i, .fx_aurora::before, .fx_galaxy::before { animation: none; }
+  .fx_snow i, .fx_fireflies i { display: none; }
   .effect i, .fx_storm::before, .runes, .orbit { animation: none; }
   .fx_motes i, .fx_embers i, .fx_petals i, .fx_storm i { display: none; }
 }

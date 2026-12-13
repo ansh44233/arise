@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Send, Plus, Hash, LogOut, MessageSquare, Users, Mic, MicOff,
-  Headphones, Settings, Volume2, Phone, Video, X, UserCheck,
+  Headphones, Settings, Volume2, Phone, Video, X, UserCheck, ShoppingBag, Gem,
   Check, PhoneOff, Camera, Trash2, Monitor, SmilePlus, Paperclip,
   Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize, Pin, Search, Pencil,
   Palette, Bell, Download, ChevronDown, UserMinus, Compass, DoorOpen
@@ -25,6 +25,7 @@ import ProfileEditor from '@/components/profile/ProfileEditor';
 import { hasSeenStory } from '@/lib/pendingClass';
 import OpeningScreen from '@/components/world/OpeningScreen';
 import SettingsShell from '@/components/settings/SettingsShell';
+import ShopPanel from '@/components/settings/ShopPanel';
 import AccountPanel from '@/components/settings/AccountPanel';
 import AppearancePanel, { applyAppearance } from '@/components/settings/AppearancePanel';
 import SoundsPanel from '@/components/settings/SoundsPanel';
@@ -372,6 +373,7 @@ export default function AppPage() {
   const [renameServerInput, setRenameServerInput] = useState('');
   useEffect(() => { applyAppearance(); }, []);
   const [settingsTab, setSettingsTab] = useState('account');
+  const [settingsDirect, setSettingsDirect] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
 
@@ -2528,6 +2530,12 @@ export default function AppPage() {
                 <Users size={16} className={styles.channelIcon} /> Friends
                 {pendingReceived.length > 0 && <span className={styles.mentionBadge}>{pendingReceived.length}</span>}
               </div>
+              <div className={styles.channelItem} onClick={() => { setSettingsTab('shop'); setSettingsDirect(true); setShowSettings(true); setMobileNavOpen(false); }}>
+                <ShoppingBag size={16} className={styles.channelIcon} /> Shop
+              </div>
+              <div className={styles.channelItem} onClick={() => { setSettingsTab('ascend'); setSettingsDirect(true); setShowSettings(true); setMobileNavOpen(false); }}>
+                <Gem size={16} className={styles.channelIcon} style={{ color: '#ffcf70' }} /> Ascend
+              </div>
               {/* Direct Messages Conversations */}
               {dmConversations.length > 0 && (
                 <div className={styles.channelCategory} style={{ marginTop: 8 }}><span>Direct Messages</span></div>
@@ -2717,7 +2725,7 @@ export default function AppPage() {
                   <div className={styles.userPanelName}>{user.displayName || user.username}</div>
                   <div className={styles.userPanelStatus}>{activeVoiceChannelId ? 'In voice' : cls ? cls.name : 'Wanderer'}</div>
                 </div>
-                <button className={styles.userPanelBtn} onClick={() => setShowSettings(true)} title="Settings"><Settings size={16} /></button>
+                <button className={styles.userPanelBtn} onClick={() => { setSettingsDirect(false); setShowSettings(true); }} title="Settings"><Settings size={16} /></button>
               </div>
               <div className={styles.hudRow}>
                 <div className={styles.hudXp} role="progressbar" aria-label="Experience to next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)} title={`${toNext} XP to level ${level + 1}`}>
@@ -3120,11 +3128,14 @@ export default function AppPage() {
           active={settingsTab}
           onSelect={setSettingsTab}
           onClose={closeSettings}
-          wide={settingsTab === 'profile'}
+          wide={settingsTab === 'profile' || settingsTab === 'shop'}
+          startOnPage={settingsDirect}
           sections={[
             { label: 'You', items: [
               { id: 'account', label: 'My Account', icon: <UserCheck size={16} /> },
               { id: 'profile', label: 'Profile', icon: <Pencil size={16} /> },
+              { id: 'shop', label: 'Shop', icon: <ShoppingBag size={16} /> },
+              { id: 'ascend', label: 'Ascend', icon: <Gem size={16} /> },
             ] },
             { label: 'App', items: [
               { id: 'appearance', label: 'Appearance', icon: <Palette size={16} /> },
@@ -3148,6 +3159,9 @@ export default function AppPage() {
                 </>
               )}
 
+              {(settingsTab === 'shop' || settingsTab === 'ascend') && (
+                <ShopPanel key={settingsTab} mode={settingsTab} user={user} token={token} onProfile={updated => applySavedProfile(updated as User)} onAscend={() => setSettingsTab('ascend')} />
+              )}
               {settingsTab === 'appearance' && <AppearancePanel />}
               {settingsTab === 'sounds' && <SoundsPanel />}
 
@@ -3397,7 +3411,7 @@ export default function AppPage() {
               <button className={styles.profileCloseBtn} onClick={() => setSelectedUserForProfile(null)} title="Close"><X size={16} /></button>
               <ProfileCard profile={selectedUserForProfile} online={isUserOnline(selectedUserForProfile.id)}>
                 {selectedUserForProfile.id === user?.id && (
-                  <button className="btn-secondary" style={{ width: '100%', padding: '8px 0', fontSize: '0.85rem' }} onClick={() => { setSelectedUserForProfile(null); setSettingsTab('profile'); setShowSettings(true); }}>
+                  <button className="btn-secondary" style={{ width: '100%', padding: '8px 0', fontSize: '0.85rem' }} onClick={() => { setSelectedUserForProfile(null); setSettingsTab('profile'); setSettingsDirect(true); setShowSettings(true); }}>
                     <Pencil size={14} /> Edit profile
                   </button>
                 )}

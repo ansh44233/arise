@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, type CSSProperties, type ReactNode } from 'react';
-import { Crown, Hammer, MessageSquareText, Shield, Sunrise, Users } from 'lucide-react';
+import { Crown, Gem, Hammer, MessageSquareText, Shield, Sunrise, Users } from 'lucide-react';
 import { getClass } from '@/lib/classes';
 import { levelFromXp, levelProgress, xpForLevel } from '@/lib/progression';
 import { BANNER_PRESETS, findItem, TITLES } from '@/lib/profileStyle';
@@ -27,9 +27,13 @@ export interface ProfileData {
   className?: string | null;
   xp?: number | null;
   createdAt?: string | Date | null;
+  premiumUntil?: string | Date | null;
+  /** Shop items this user bought (only sent for your own profile). */
+  ownedItems?: string[];
 }
 
 const BADGES: Record<string, { label: string; Icon: typeof Crown; color: string }> = {
+  ASCENDED: { label: 'Ascended: supports Arise', Icon: Gem, color: '#ffd36e' },
   STAFF: { label: 'Arise staff', Icon: Shield, color: '#ff7ac6' },
   EARLY_SUPPORTER: { label: 'First light: one of the first ten travellers', Icon: Sunrise, color: '#f5c451' },
   OWNER: { label: 'Realm founder: owns a server', Icon: Crown, color: '#d9b56a' },
@@ -45,6 +49,17 @@ const PARTICLES = Array.from({ length: 18 }, (_, i) => ({
   delay: -((i * 13) % 9),
   s: 0.6 + ((i * 5) % 5) / 6,
 }));
+
+/** The animated layer of a card effect; fills its nearest positioned parent. */
+export function CardEffect({ effect }: { effect: string }) {
+  return (
+    <div className={`${styles.effect} ${styles[`fx_${effect}`] || ''}`} aria-hidden="true">
+      {PARTICLES.map((pt, i) => (
+        <i key={i} style={{ ['--x' as string]: `${pt.x}%`, ['--d' as string]: `${pt.d}s`, ['--delay' as string]: `${pt.delay}s`, ['--s' as string]: pt.s }} />
+      ))}
+    </div>
+  );
+}
 
 export function AvatarFrame({ frame, src, letter, size = 92, status }: {
   frame?: string | null;
@@ -67,6 +82,9 @@ export function AvatarFrame({ frame, src, letter, size = 92, status }: {
         <div className={styles.orbit} aria-hidden="true">{[0, 1, 2, 3, 4, 5].map(i => <i key={i} style={{ ['--k' as string]: i }} />)}</div>
       )}
       {f === 'gilt' && <div className={styles.gems} aria-hidden="true"><i /><i /><i /><i /></div>}
+      {f === 'moon' && <div className={styles.moon} aria-hidden="true" />}
+      {f === 'thorn' && <div className={styles.buds} aria-hidden="true">{[0, 1, 2, 3, 4, 5, 6, 7].map(i => <i key={i} style={{ ['--k' as string]: i }} />)}</div>}
+      {(f === 'flame' || f === 'prism' || f === 'eclipse') && <div className={styles.ring} aria-hidden="true" />}
       <div className={styles.avatar} style={src ? { backgroundImage: `url(${src})` } : undefined}>{!src && letter}</div>
       {status && <span className={`${styles.status} ${status === 'online' ? styles.online : ''}`} title={status === 'online' ? 'Online' : 'Offline'} />}
     </div>
@@ -118,13 +136,7 @@ export default function ProfileCard({ profile, online, variant = 'popout', child
         <div className={styles.levelGem} title={`Level ${level}`}><span>{level}</span></div>
       </div>
 
-      {effect && (
-        <div className={`${styles.effect} ${styles[`fx_${effect}`] || ''}`} aria-hidden="true">
-          {PARTICLES.map((pt, i) => (
-            <i key={i} style={{ ['--x' as string]: `${pt.x}%`, ['--d' as string]: `${pt.d}s`, ['--delay' as string]: `${pt.delay}s`, ['--s' as string]: pt.s }} />
-          ))}
-        </div>
-      )}
+      {effect && <CardEffect effect={effect} />}
 
       <div className={styles.head}>
         <AvatarFrame frame={profile.profileFrame} src={profile.avatarUrl} letter={name.charAt(0).toUpperCase()} status={online == null ? null : online ? 'online' : 'offline'} />

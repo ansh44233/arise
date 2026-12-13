@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, Trash2, Upload } from 'lucide-react';
 import { getClass } from '@/lib/classes';
 import { levelFromXp } from '@/lib/progression';
-import { BANNER_PRESETS, EFFECTS, FRAMES, PROFILE_LIMITS, TITLES, isUnlocked } from '@/lib/profileStyle';
+import { BANNER_PRESETS, EFFECTS, FRAMES, PROFILE_LIMITS, TITLES, isShopItem, isUnlocked, type Access, type Unlockable } from '@/lib/profileStyle';
 import { resizeImageFile } from '@/lib/imageResize';
 import ProfileCard, { AvatarFrame, type ProfileData } from './ProfileCard';
 import styles from './ProfileEditor.module.css';
@@ -72,6 +72,9 @@ export default function ProfileEditor({ profile, token, onSaved }: {
   const source = loaded || profile;
 
   const level = levelFromXp(source.xp || 0);
+  const access: Access = { owned: source.ownedItems || [], premium: (source.badges || '').split(',').includes('ASCENDED') };
+  // Shop items appear here once bought; level rewards always show, locked or not.
+  const choices = (list: readonly Unlockable[]) => list.filter(i => !isShopItem(i) || isUnlocked(i, level, access));
   const cls = getClass(source.className);
   const dirty = KEYS.some(k => draft[k] !== base[k]);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => { touched.current = true; setDraft(d => ({ ...d, [k]: v })); setNotice(''); };
@@ -137,8 +140,8 @@ export default function ProfileEditor({ profile, token, onSaved }: {
           <div className={styles.field}>
             <span>Title</span>
             <div className={styles.chips}>
-              {TITLES.map(t => {
-                const open = isUnlocked(t, level);
+              {choices(TITLES).map(t => {
+                const open = isUnlocked(t, level, access);
                 return (
                   <button key={t.id} type="button" disabled={!open} title={t.description}
                     className={`${styles.chip} ${draft.profileTitle === t.id ? styles.chipOn : ''}`}
@@ -166,8 +169,8 @@ export default function ProfileEditor({ profile, token, onSaved }: {
           <div className={styles.field}>
             <span>Frame</span>
             <div className={styles.tiles}>
-              {FRAMES.map(f => {
-                const open = isUnlocked(f, level);
+              {choices(FRAMES).map(f => {
+                const open = isUnlocked(f, level, access);
                 return (
                   <button key={f.id} type="button" disabled={!open} title={f.description}
                     className={`${styles.tile} ${draft.profileFrame === f.id ? styles.tileOn : ''}`}
@@ -228,8 +231,8 @@ export default function ProfileEditor({ profile, token, onSaved }: {
         <section className={styles.group}>
           <h3>Card effect</h3>
           <div className={styles.chips}>
-            {EFFECTS.map(f => {
-              const open = isUnlocked(f, level);
+            {choices(EFFECTS).map(f => {
+              const open = isUnlocked(f, level, access);
               return (
                 <button key={f.id} type="button" disabled={!open} title={f.description}
                   className={`${styles.chip} ${draft.profileEffect === f.id ? styles.chipOn : ''}`}
@@ -239,7 +242,7 @@ export default function ProfileEditor({ profile, token, onSaved }: {
               );
             })}
           </div>
-          <small className={styles.hint}>You are level {level}. Chat to earn XP and unlock more frames, effects and titles.</small>
+          <small className={styles.hint}>You are level {level}. Chat to earn XP and unlock more frames, effects and titles, or buy them with Shards in the Shop.</small>
         </section>
 
         <section className={styles.group}>

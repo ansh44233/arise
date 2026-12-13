@@ -3,6 +3,8 @@ import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { validateProfileUpdate } from '@/lib/profileStyle';
 import { levelFromXp } from '@/lib/progression';
+import { getAccess } from '@/lib/shopAccess';
+import { isPremium } from '@/lib/shop';
 
 /** Auto-compute badges for a user based on real data */
 async function computeBadges(userId: string, createdAt: Date): Promise<string> {
@@ -70,8 +72,16 @@ const userSelect = {
   bannerPreset: true,
   className: true,
   xp: true,
+  premiumUntil: true,
   createdAt: true,
 };
+
+/** Adds the ASCENDED badge while the Ascend plan is active. */
+function withPremiumBadge(badges: string, premiumUntil: Date | null): string {
+  const list = badges.split(',').map(b => b.trim()).filter(b => b && b !== 'ASCENDED');
+  if (isPremium(premiumUntil, new Date())) list.unshift('ASCENDED');
+  return list.join(',');
+}
 
 export async function GET(req: Request) {
   try {
@@ -101,7 +111,8 @@ export async function GET(req: Request) {
     }
 
     const isSelf = user.id === auth.userId;
-    return NextResponse.json({ ...user, email: isSelf ? user.email : '', badges });
+    const owned = isSelf ? (await getAccess(user)).owned : undefined;
+    return NextResponse.json({ ...user, email: isSelf ? user.email : '', badges: withPremiumBadge(badges, user.premiumUntil), ownedItems: owned });
   } catch (error) {
     console.error('Fetch profile error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -118,7 +129,7 @@ export async function PUT(req: Request) {
 
     let data;
     try {
-      data = validateProfileUpdate(body, levelFromXp(auth.user.xp));
+      data = validateProfileUpdate(body, levelFromXp(auth.user.xp), await getAccess(auth.user));
     } catch (e) {
       return NextResponse.json({ error: (e as Error).message }, { status: 400 });
     }
@@ -141,7 +152,7 @@ export async function PUT(req: Request) {
       console.error('Badge update skipped:', e);
     }
 
-    return NextResponse.json({ ...updatedUser, badges });
+    return NextResponse.json({ ...updatedUser, badges: withPremiumBadge(badges, updatedUser.premiumUntil), ownedItems: (await getAccess(updatedUser)).owned });
   } catch (error) {
     console.error('Update profile error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

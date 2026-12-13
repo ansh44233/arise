@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { messageUserSelect } from '@/lib/publicUser';
-import { messageXp } from '@/lib/progression';
+import { levelFromXp, messageXp } from '@/lib/progression';
+import { shardsForLevels } from '@/lib/shop';
 import { getChannelAccess, summarizeReactions } from '@/lib/channelAccess';
 
 const MAX_LEN = 4000;
@@ -90,6 +91,9 @@ export async function POST(
           select: { xp: true },
         });
         message.user.xp = updated.xp;
+        // Each new level pays out Shards for the shop.
+        const reward = shardsForLevels(levelFromXp(updated.xp - xp.gain), levelFromXp(updated.xp));
+        if (reward > 0) await prisma.user.update({ where: { id: auth.userId }, data: { shards: { increment: reward } } });
       }
     } catch (e) {
       console.error('XP award skipped:', e);

@@ -36,6 +36,11 @@ model User {
   // Sign-in: set when the email was proven with a code; tokens issued before passwordChangedAt stop working
   emailVerifiedAt   DateTime?
   passwordChangedAt DateTime?
+  // Shop: Shards wallet, daily reward streak and the Ascend (premium) plan (see src/lib/shop.ts)
+  shards       Int       @default(0)
+  dailyDay     String?   // UTC day of the last daily reward
+  dailyStreak  Int       @default(0)
+  premiumUntil DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -43,6 +48,8 @@ model User {
   serverMemberships ServerMember[]
   messages          Message[]
   reactions         MessageReaction[]
+  ownedItems        OwnedItem[]
+  payments          Payment[]
 
   // Friendships
   sentFriendRequests     Friendship[] @relation("SentRequests")
@@ -230,4 +237,36 @@ model EmailCode {
   createdAt DateTime @default(now())
 
   @@index([email, purpose])
+}
+
+/// A shop cosmetic the user bought with Shards.
+model OwnedItem {
+  id        String   @id @default(uuid())
+  userId    String
+  itemId    String
+  price     Int
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+}
+
+/// A real-money payment for the Ascend plan (Razorpay order, or a manual grant).
+model Payment {
+  id        String    @id @default(uuid())
+  userId    String
+  provider  String    // RAZORPAY or MANUAL
+  orderId   String    @unique
+  paymentId String?
+  plan      String    // MONTH or YEAR
+  amount    Int       // in paise
+  currency  String    @default("INR")
+  status    String    @default("CREATED") // CREATED, PAID, FAILED
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
