@@ -1,0 +1,19 @@
+{
+  "name": "bimzi-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bimzi for Android and iOS (opens https://bimzi.live)",
+  "scripts": {
+    "android": "cap add android && node scripts/patch-native.mjs android && capacitor-assets generate --android && cap sync android",
+    "ios": "cap add ios && node scripts/patch-native.mjs ios && capacitor-assets generate --ios && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.7.1"
+  }
+}

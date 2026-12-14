@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { Check, Download, Monitor, Smartphone } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Apple, Check, Download, Monitor, Smartphone } from 'lucide-react';
 import { useInstallPrompt, type Platform } from '@/components/pwa/useInstallPrompt';
 import styles from './download.module.css';
 
@@ -23,7 +24,29 @@ const STEPS: Record<Platform, { title: string; Icon: typeof Monitor; steps: stri
   },
 };
 
+const RELEASE = 'https://github.com/ansh44233/arise/releases/latest/download';
+type Os = 'windows' | 'mac' | 'linux' | 'android' | 'ios';
+const NATIVE: { os: Os; label: string; file: string | null; note: string }[] = [
+  { os: 'windows', label: 'Windows', file: `${RELEASE}/Bimzi-Setup.exe`, note: 'Windows 10 and 11. If SmartScreen appears, click More info, then Run anyway.' },
+  { os: 'mac', label: 'Mac', file: `${RELEASE}/Bimzi.dmg`, note: 'Apple and Intel Macs. The first time, right-click Bimzi in Applications and choose Open.' },
+  { os: 'linux', label: 'Linux', file: `${RELEASE}/Bimzi.AppImage`, note: 'Make the file executable, then double-click it.' },
+  { os: 'android', label: 'Android', file: `${RELEASE}/Bimzi.apk`, note: 'Allow installs from your browser when Android asks.' },
+  { os: 'ios', label: 'iPhone and iPad', file: null, note: 'Open bimzi.live in Safari, tap Share, then Add to Home Screen.' },
+];
+
+function detectOs(): Os {
+  const ua = navigator.userAgent;
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/mac os x|macintosh/i.test(ua)) return 'mac';
+  if (/windows/i.test(ua)) return 'windows';
+  return 'linux';
+}
+
 export default function DownloadPage() {
+  const [os, setOs] = useState<Os | null>(null);
+  useEffect(() => { queueMicrotask(() => setOs(detectOs())); }, []);
+  const mine = NATIVE.find(n => n.os === os);
   const { canInstall, installed, platform, install } = useInstallPrompt();
   const order: Platform[] = [platform, ...(['android', 'ios', 'desktop'] as Platform[]).filter(p => p !== platform)];
 
@@ -37,14 +60,20 @@ export default function DownloadPage() {
       <section className={styles.hero}>
         <img className={styles.icon} src="/icons/icon-512.png" alt="Bimzi app icon" width={112} height={112} />
         <h1>Get Bimzi on every device</h1>
-        <p>One app for your phone and your computer. It installs straight from the browser, takes a few seconds, and updates itself.</p>
-        {installed ? (
+        <p>Bimzi for Windows, Mac, Linux and Android. Same account everywhere, and the desktop app keeps itself up to date.</p>
+        {mine?.file ? (
+          <a className={styles.install} href={mine.file}><Download size={18} /> Download for {mine.label}</a>
+        ) : installed ? (
           <div className={styles.done}><Check size={18} /> Bimzi is installed on this device</div>
         ) : canInstall ? (
           <button className={styles.install} onClick={() => { void install(); }}><Download size={18} /> Install app</button>
-        ) : (
-          <p className={styles.manual}>{platform === 'ios' ? 'On iPhone, use Share and then Add to Home Screen.' : 'If no Install button shows, follow the steps for your device below.'}</p>
-        )}
+        ) : null}
+        {mine && <p className={styles.manual}>{mine.note}</p>}
+        <div className={styles.others}>
+          {NATIVE.filter(n => n.os !== os && n.file).map(n => (
+            <a key={n.os} href={n.file!}>{n.os === 'mac' ? <Apple size={15} /> : n.os === 'android' ? <Smartphone size={15} /> : <Monitor size={15} />} {n.label}</a>
+          ))}
+        </div>
       </section>
 
       <section className={styles.grid}>
@@ -59,7 +88,7 @@ export default function DownloadPage() {
         })}
       </section>
 
-      <p className={styles.soon}>Play Store and Windows installer versions are on the way.</p>
+      <p className={styles.soon}>Prefer not to install anything? Every device can also add Bimzi straight from the browser, as shown above.</p>
     </main>
   );
 }

@@ -1,0 +1,123 @@
+# Builds the Bimzi apps. Free on GitHub for public repositories.
+# Run it from the Actions tab (Run workflow), or push a tag like app-v1.0.0 to also publish a Release
+# with stable download links used by https://bimzi.live/download:
+#   https://github.com/ansh44233/arise/releases/latest/download/Bimzi-Setup.exe
+#   https://github.com/ansh44233/arise/releases/latest/download/Bimzi.dmg
+#   https://github.com/ansh44233/arise/releases/latest/download/Bimzi.AppImage
+#   https://github.com/ansh44233/arise/releases/latest/download/Bimzi.apk
+name: Apps
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['app-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/app-v')
+        shell: bash
+        run: npm version --no-git-tag-version "${GITHUB_REF_NAME#app-v}"
+      - run: npm ci
+      - name: Build
+        run: npx electron-builder --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/Bimzi-Setup.exe
+            apps/desktop/dist/Bimzi-Setup.exe.blockmap
+            apps/desktop/dist/Bimzi.dmg
+            apps/desktop/dist/Bimzi.AppImage
+            apps/desktop/dist/latest*.yml
+          if-no-files-found: ignore
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run android
+      - name: Build APK
+        working-directory: apps/mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_B64" ]; then
+            ./gradlew assembleRelease
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+            "$BT/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+            "$BT/apksigner" sign --ks release.jks --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --out ../Bimzi.apk aligned.apk
+            rm release.jks
+          else
+            # No signing key yet: a debug-signed APK that installs fine outside the Play Store.
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../Bimzi.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: apps/mobile/Bimzi.apk
+
+  ios:
+    # Checks the iPhone app compiles. Installing on iPhones needs an Apple Developer account (see docs/APPS.md).
+    runs-on: macos-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run ios
+      - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/app-v')
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Bimzi ${{ github.ref_name }}
+          files: out/*
+          make_latest: true

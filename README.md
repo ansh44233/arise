@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ ARISE
+# ⚡ BIMZI
 ### High-Performance Real-Time Voice, Video & Community Platform
 *Built with Next.js 16, React 19, WebRTC Mesh Architecture & WebSockets*
 
@@ -20,7 +20,7 @@
 
 <br/>
 
-<img src="./public/docs/app_overview.png" alt="Arise App Overview" width="850" style="border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);"/>
+<img src="./public/docs/app_overview.png" alt="Bimzi App Overview" width="850" style="border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);"/>
 
 </div>
 
@@ -28,9 +28,9 @@
 
 ## 📌 Executive Summary
 
-**Arise** is a production-grade, Discord-inspired real-time collaboration engine designed to showcase full-stack system architecture and low-latency networking capabilities. 
+**Bimzi** is a production-grade, Discord-inspired real-time collaboration engine designed to showcase full-stack system architecture and low-latency networking capabilities. 
 
-Unlike traditional chat apps that rely purely on polling or third-party paid SDKs (like Agora or Twilio), **Arise implements native WebRTC Mesh topologies from scratch**, coupled with a stateful bidirectional WebSocket signaling pipeline. This enables persistent voice channels, real-time 1080p 60fps screen sharing, active speaker detection, and instant messaging with sub-50ms latency.
+Unlike traditional chat apps that rely purely on polling or third-party paid SDKs (like Agora or Twilio), **Bimzi implements native WebRTC Mesh topologies from scratch**, coupled with a stateful bidirectional WebSocket signaling pipeline. This enables persistent voice channels, real-time 1080p 60fps screen sharing, active speaker detection, and instant messaging with sub-50ms latency.
 
 ---
 

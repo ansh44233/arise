@@ -1,0 +1,12 @@
+{
+  "appId": "live.bimzi.app",
+  "appName": "Bimzi",
+  "webDir": "www",
+  "server": {
+    "url": "https://bimzi.live/app",
+    "allowNavigation": ["bimzi.live", "*.bimzi.live"]
+  },
+  "backgroundColor": "#000000",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never", "limitsNavigationsToAppBoundDomains": false }
+}

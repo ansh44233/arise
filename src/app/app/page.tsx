@@ -940,7 +940,7 @@ export default function AppPage() {
   const pendingLeaveRef = useRef<Promise<unknown>>(Promise.resolve());
   const getVoiceToken = (channelId: string, fresh = false): Promise<{ token: string; url?: string }> => {
     const hit = voiceTokenCacheRef.current.get(channelId);
-    if (!fresh && hit && Date.now() - hit.at < 60_000) {
+    if (!fresh && hit && nowMs() - hit.at < 60_000) {
       voiceTokenCacheRef.current.delete(channelId); // a pass is used once
       return hit.promise;
     }
@@ -956,8 +956,8 @@ export default function AppPage() {
   const prefetchVoiceToken = (channelId: string) => {
     if (voiceProvider !== 'livekit' || !token || activeVoiceChannelId === channelId) return;
     const hit = voiceTokenCacheRef.current.get(channelId);
-    if (hit && Date.now() - hit.at < 60_000) return;
-    voiceTokenCacheRef.current.set(channelId, { at: Date.now(), promise: getVoiceToken(channelId, true) });
+    if (hit && nowMs() - hit.at < 60_000) return;
+    voiceTokenCacheRef.current.set(channelId, { at: nowMs(), promise: getVoiceToken(channelId, true) });
   };
   const joinVoiceChannel = async (channel: Channel) => {
     if (!user || !socket) return;

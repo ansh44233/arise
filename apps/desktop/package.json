@@ -1,0 +1,48 @@
+{
+  "name": "bimzi-desktop",
+  "productName": "Bimzi",
+  "version": "1.0.0",
+  "description": "Bimzi for Windows, Mac and Linux",
+  "author": "Bimzi",
+  "homepage": "https://bimzi.live",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "live.bimzi.app",
+    "productName": "Bimzi",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "offline.html", "icons/**"],
+    "icon": "icons/icon.png",
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "Bimzi-Setup.${ext}"
+    },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "Bimzi" },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "category": "public.app-category.social-networking",
+      "artifactName": "Bimzi.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Bimzi uses your microphone for voice chat and calls.",
+        "NSCameraUsageDescription": "Bimzi uses your camera for video calls."
+      }
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Network",
+      "artifactName": "Bimzi.${ext}"
+    },
+    "publish": { "provider": "github", "owner": "ansh44233", "repo": "arise" }
+  }
+}
