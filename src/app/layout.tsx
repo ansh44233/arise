@@ -3,6 +3,8 @@ import "./globals.css";
 import PwaRegister from "@/components/pwa/PwaRegister";
 
 export const metadata: Metadata = {
+  // Absolute links in link previews (og:image on invite pages) must use the public address, not localhost.
+  metadataBase: new URL(process.env.SITE_URL || "https://bimzi.live"),
   title: "Bimzi",
   description: "Chat, voice and Go Live with your crew in the world of Veyra.",
   manifest: "/manifest.webmanifest",
