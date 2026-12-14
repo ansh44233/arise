@@ -21,16 +21,41 @@
   "build": {
     "appId": "live.bimzi.app",
     "productName": "Bimzi",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "offline.html", "icons/**"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "icons/**"
+    ],
     "icon": "icons/icon.png",
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "artifactName": "Bimzi-Setup.${ext}"
     },
-    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "Bimzi" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Bimzi"
+    },
     "mac": {
-      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
       "category": "public.app-category.social-networking",
       "artifactName": "Bimzi.${ext}",
       "extendInfo": {
@@ -39,10 +64,16 @@
       }
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "Network",
       "artifactName": "Bimzi.${ext}"
     },
-    "publish": { "provider": "github", "owner": "ansh44233", "repo": "arise" }
+    "publish": {
+      "provider": "github",
+      "owner": "ansh44233",
+      "repo": "arise"
+    }
   }
 }
