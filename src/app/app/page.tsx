@@ -27,7 +27,7 @@ import { SLOWMODE_STEPS, shortWait } from '@/lib/chatRules';
 import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
 import CallStage, { type LkCall, type CallPeer } from '@/components/voice/CallStage';
-import { useLiveKitVoice } from '@/lib/voice/useLiveKitVoice';
+import { useLiveKitVoice, micErrorText } from '@/lib/voice/useLiveKitVoice';
 import { resolveLivekitUrl } from '@/lib/voice/livekitEnv';
 import { getClass } from '@/lib/classes';
 import ProfileCard from '@/components/profile/ProfileCard';
@@ -353,6 +353,7 @@ export default function AppPage() {
   const lk = useLiveKitVoice({
     onLocalState: (st) => { setIsMuted(!st.micOn); setIsDeafened(st.deafened); setIsScreenSharing(st.screenOn); setIsCamOn(st.cameraOn); },
     onDisconnected: (reason) => lkLeaveHandlerRef.current(reason),
+    onMicError: (err) => showToast(micErrorText(err), true),
   });
   const lkActive = voiceProvider === 'livekit' && lk.status !== 'idle';
   const lkSpeaking = new Set(lk.participants.filter(p => p.isSpeaking && !p.micMuted).map(p => p.identity));
@@ -1364,7 +1365,7 @@ export default function AppPage() {
 
 
   const toggleMic = () => {
-    if (lkActive) { lk.toggleMic().catch(err => showChatError('Microphone: ' + (err as Error).message)); return; }
+    if (lkActive) { lk.toggleMic().catch(err => showToast(micErrorText(err as Error), true)); return; }
     const newMuted = !isMuted;
     setIsMuted(newMuted);
 

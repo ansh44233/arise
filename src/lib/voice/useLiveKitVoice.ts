@@ -57,6 +57,19 @@ interface JoinOptions {
 interface Callbacks {
   onLocalState?: (s: LocalVoiceState) => void;
   onDisconnected?: (reason: string) => void;
+  /** The call connected but no microphone could start: you stay in the channel, muted and able to listen. */
+  onMicError?: (err: Error) => void;
+}
+
+/** Words a person can act on for a microphone that would not start. */
+export function micErrorText(err: Error | undefined): string {
+  switch (err?.name) {
+    case 'NotAllowedError': return 'Microphone is blocked. Allow it for Bimzi (the lock or mic icon in the address bar), then unmute.';
+    case 'NotFoundError': return 'No microphone found. Plug one in, then unmute. You can still listen.';
+    case 'NotReadableError': return 'Your microphone is busy in another app. Close that app, then unmute. You can still listen.';
+    case 'OverconstrainedError': return 'Your saved microphone is not available. Pick one in Settings, Voice, then unmute.';
+    default: return `Your microphone could not start${err?.message ? ` (${err.message})` : ''}. You can still listen.`;
+  }
 }
 
 function parseMeta(p: Participant): { avatarUrl: string | null; className: string | null } {
@@ -248,11 +261,27 @@ export function useLiveKitVoice(callbacks: Callbacks = {}) {
     }
     setStatus('connected');
     await room.startAudio().catch(() => {});
-    try {
-      await room.localParticipant.setMicrophoneEnabled(!startMuted);
-    } catch (err) {
-      await leave();
-      throw err;
+    if (!startMuted) {
+      // Like Discord: a microphone problem never throws you out of the call.
+      // 1) the chosen mic, 2) the system default mic (a saved mic may be unplugged or from another device),
+      // 3) stay connected, muted, and say why.
+      try {
+        await room.localParticipant.setMicrophoneEnabled(true);
+      } catch (first) {
+        let micErr = first as Error;
+        if (inputDeviceId) {
+          try {
+            await room.localParticipant.setMicrophoneEnabled(true, { ...room.options.audioCaptureDefaults, deviceId: undefined });
+            micErr = undefined as unknown as Error;
+          } catch (second) {
+            micErr = second as Error;
+          }
+        }
+        if (micErr && roomRef.current === room) {
+          await room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+          callbacksRef.current.onMicError?.(micErr);
+        }
+      }
     }
     refresh();
   }, [applyVolume, cleanupAudio, leave, refresh]);
@@ -265,7 +294,13 @@ export function useLiveKitVoice(callbacks: Callbacks = {}) {
       deafenedRef.current = false;
       room.remoteParticipants.forEach(applyVolume);
     }
-    await room.localParticipant.setMicrophoneEnabled(turnOn);
+    try {
+      await room.localParticipant.setMicrophoneEnabled(turnOn);
+    } catch (err) {
+      if (!turnOn) throw err;
+      // The saved mic may be gone: fall back to the system default before giving up.
+      await room.localParticipant.setMicrophoneEnabled(true, { ...room.options.audioCaptureDefaults, deviceId: undefined });
+    }
     refresh();
   }, [applyVolume, refresh]);
 
