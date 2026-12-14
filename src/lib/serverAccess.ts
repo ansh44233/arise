@@ -5,6 +5,8 @@ export interface ServerAccess {
   isMember: boolean;
   canManageChannels: boolean;
   canManageServer: boolean;
+  /** Kick, ban and time out members (owner, ADMIN or MODERATE_MEMBERS). */
+  canModerate: boolean;
 }
 
 /** What `userId` may do in `serverId`, or null when the server does not exist. */
@@ -12,7 +14,7 @@ export async function getServerAccess(userId: string, serverId: string): Promise
   const server = await prisma.server.findUnique({ where: { id: serverId }, select: { ownerId: true } });
   if (!server) return null;
   if (server.ownerId === userId) {
-    return { isOwner: true, isMember: true, canManageChannels: true, canManageServer: true };
+    return { isOwner: true, isMember: true, canManageChannels: true, canManageServer: true, canModerate: true };
   }
   const member = await prisma.serverMember.findUnique({
     where: { serverId_userId: { serverId, userId } },
@@ -25,6 +27,7 @@ export async function getServerAccess(userId: string, serverId: string): Promise
     isMember: Boolean(member),
     canManageChannels: admin || perms.includes('MANAGE_CHANNELS'),
     canManageServer: admin,
+    canModerate: admin || perms.includes('MODERATE_MEMBERS'),
   };
 }
 

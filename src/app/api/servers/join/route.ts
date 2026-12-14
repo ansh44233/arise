@@ -32,6 +32,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid invite code or server not found' }, { status: 404 });
     }
 
+    const banned = await prisma.serverBan.findUnique({ where: { serverId_userId: { serverId: server.id, userId: auth.userId } } });
+    if (banned) return NextResponse.json({ error: 'You are banned from this realm.' }, { status: 403 });
+
     // Add user as server member if not already
     try {
       await prisma.serverMember.create({

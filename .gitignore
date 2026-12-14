@@ -45,3 +45,6 @@ next-env.d.ts
 # local sqlite
 prisma/*.db
 prisma/*.db-journal
+
+# user uploads (set UPLOAD_DIR in production)
+/uploads

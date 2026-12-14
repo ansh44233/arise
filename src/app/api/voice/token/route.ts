@@ -23,6 +23,7 @@ export async function GET(req: Request) {
 
   const access = await getChannelAccess(auth.user.id, channelId);
   if (!access?.isMember) return NextResponse.json({ error: 'Not a member of this server' }, { status: 403 });
+  if (access.timeoutUntil) return NextResponse.json({ error: 'You are timed out in this realm.' }, { status: 403 });
 
   const { user } = auth;
   const at = new AccessToken(env.apiKey, env.apiSecret, {

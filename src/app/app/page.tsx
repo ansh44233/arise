@@ -8,12 +8,19 @@ import {
   Headphones, Settings, Volume2, Phone, Video, X, UserCheck, ShoppingBag, Gem,
   Check, PhoneOff, Camera, Trash2, Monitor, SmilePlus, Paperclip,
   Reply, CornerUpLeft, PhoneCall, UserPlus, Copy, Link, Menu, Maximize, Pin, Search, Pencil,
-  Palette, Bell, Download, ChevronDown, UserMinus, Compass, DoorOpen
+  Palette, Bell, Download, ChevronDown, UserMinus, Compass, DoorOpen, MessageSquareText, Timer
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import styles from './app.module.css';
 import ClassTag, { classNameColor } from '@/components/world/ClassTag';
 import MessageContent from '@/components/chat/MessageContent';
+import Attachment from '@/components/chat/Attachment';
+import ThreadPanel from '@/components/chat/ThreadPanel';
+import ModerationTools from '@/components/chat/ModerationTools';
+import RealmModeration from '@/components/chat/RealmModeration';
+import chatStyles from '@/components/chat/chat.module.css';
+import { checkFile, uploadFile } from '@/lib/upload';
+import { SLOWMODE_STEPS, shortWait } from '@/lib/chatRules';
 import { mentionsUser } from '@/lib/markdown';
 import LiveVoiceRoom from '@/components/voice/LiveVoiceRoom';
 import CallStage, { type LkCall, type CallPeer } from '@/components/voice/CallStage';
@@ -57,13 +64,15 @@ interface User {
 }
 interface Friendship { id: string; senderId: string; receiverId: string; status: string; sender: User; receiver: User; }
 interface Server { id: string; name: string; ownerId?: string; channels: Channel[]; inviteCode?: string; }
-interface Channel { id: string; name: string; type: string; }
+interface Channel { id: string; name: string; type: string; topic?: string | null; slowmodeSec?: number; }
+interface ReplyRef { id: string; content: string; fileUrl?: string | null; user: { id: string; username: string; displayName?: string | null } }
+interface RealmAccess { isOwner: boolean; canManageChannels: boolean; canManageServer: boolean; canModerate: boolean; }
 interface ReactionSummary { emoji: string; userIds: string[]; }
-interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; user: { id: string; username: string; displayName?: string | null; avatarUrl?: string; className?: string | null; xp?: number | null }; }
+interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; replyTo?: ReplyRef | null; threadParentId?: string | null; threadCount?: number; user: { id: string; username: string; displayName?: string | null; avatarUrl?: string; className?: string | null; xp?: number | null }; }
 
 const reactionRecord = (list?: ReactionSummary[]) => Object.fromEntries((list || []).map(r => [r.emoji, r.userIds]));
 const reactionsFromMessages = (list: Message[]) => Object.fromEntries(list.filter(m => m.reactions).map(m => [m.id, reactionRecord(m.reactions)]));
-interface DirectMessage { id: string; content: string; senderId: string; createdAt: string; sender: User; }
+interface DirectMessage { id: string; content: string; fileUrl?: string | null; senderId: string; createdAt: string; sender: User; }
 interface OnlineUser { userId: string; username: string; }
 interface RemoteVoicePeer { socketId: string; userId: string; username: string; avatarUrl?: string; stream?: MediaStream; }
 interface ServerRole { id: string; name: string; color: string; permissions: string; }
@@ -134,6 +143,23 @@ let socket: Socket | null = null;
 /** CSS variables that tint the whole app in the player's class colour. */
 const nowMs = () => Date.now();
 
+/** While the tab is hidden: a desktop notification (if allowed) and an unread count in the tab title. */
+let hiddenUnread = 0;
+function notifyDesktop(title: string, body: string) {
+  if (typeof document === 'undefined' || !document.hidden) return;
+  hiddenUnread += 1;
+  document.title = `(${hiddenUnread}) Bimzi`;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const text = body.startsWith('data:') || body.startsWith('/api/files/') ? 'Sent an attachment' : body.slice(0, 140);
+    try { new Notification(title, { body: text, icon: '/icons/icon-192.png', tag: 'bimzi-msg' }); } catch { /* blocked */ }
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && hiddenUnread) { hiddenUnread = 0; document.title = 'Bimzi'; }
+  });
+}
+
 /** Turns a voice connection error into something a person can act on. */
 async function voiceFailureText(err: Error | undefined): Promise<string> {
   const msg = err?.message || '';
@@ -188,6 +214,8 @@ export default function AppPage() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const activeChannelRef = useRef<Channel | null>(null);
+  const activeServerIdRef = useRef<string | null>(null);
+  const fetchServersRef = useRef<() => Promise<void>>(async () => {});
   const [unread, setUnread] = useState<Record<string, { count: number; mention: boolean }>>({});
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const editDraftRef = useRef('');
@@ -198,6 +226,12 @@ export default function AppPage() {
   const [chatError, setChatError] = useState('');
   const [newMessage, setNewMessage] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const openThreadRef = useRef<string | null>(null);
+  useEffect(() => { openThreadRef.current = openThreadId; }, [openThreadId]);
+  const [realmAccess, setRealmAccess] = useState<RealmAccess | null>(null);
+  const [upload, setUpload] = useState<{ name: string; progress: number } | null>(null);
+  const [channelEdit, setChannelEdit] = useState<{ channel: Channel; name: string; topic: string; slowmodeSec: number } | null>(null);
 
   const [friends, setFriends] = useState<User[]>([]);
   const [pendingReceived, setPendingReceived] = useState<Friendship[]>([]);
@@ -618,6 +652,14 @@ export default function AppPage() {
       const isMention = Boolean(user.username && mentionsUser(message.content || '', user.username));
       const current = activeChannelRef.current;
       const inView = !message.channelId || message.channelId === current?.id;
+      if (msgUserId !== user.id && isMention) notifyDesktop(`${message.user?.displayName || message.user?.username || 'Someone'} mentioned you`, message.content || 'Attachment');
+      if (message.threadParentId) {
+        // Thread replies live in the thread panel; the channel only shows the reply count.
+        const pid = message.threadParentId;
+        if (inView && openThreadRef.current !== pid) setMessages(prev => prev.map(m => m.id === pid ? { ...m, threadCount: (m.threadCount || 0) + 1 } : m));
+        if (msgUserId !== user.id && notificationsEnabled && isMention) playSound('mention');
+        return;
+      }
       if (inView) {
         setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
         setReactions(prev => ({ ...prev, ...reactionsFromMessages([message]) }));
@@ -641,6 +683,10 @@ export default function AppPage() {
       } else if (type === 'reactions-updated') {
         const { messageId, reactions: list } = payload as { messageId: string; reactions: ReactionSummary[] };
         setReactions(prev => ({ ...prev, [messageId]: reactionRecord(list) }));
+      } else if (type === 'channel-updated') {
+        const next = payload as unknown as Channel;
+        setChannels(prev => prev.map(c => c.id === next.id ? { ...c, ...next } : c));
+        setActiveChannel(cur => cur?.id === next.id ? { ...cur, ...next } : cur);
       } else if (type === 'pin-updated') {
         const { id, pinned } = payload as { id: string; pinned: boolean };
         setMessages(prev => prev.map(m => m.id === id ? { ...m, pinned } : m));
@@ -658,6 +704,9 @@ export default function AppPage() {
       if (user && data.message.senderId !== user.id && notificationsEnabled) {
         playSound('dm');
       }
+      if (user && data.message.senderId !== user.id) {
+        notifyDesktop(data.message.sender?.displayName || data.message.sender?.username || 'New message', data.message.content || 'Attachment');
+      }
     });
 
     socket.on('friend-request-received', ({ friendship }: { friendship?: { sender?: { username?: string; displayName?: string | null } } }) => {
@@ -665,6 +714,16 @@ export default function AppPage() {
       const who = friendship?.sender?.displayName || friendship?.sender?.username;
       showToast(who ? `${who} sent you a friend request` : 'New friend request');
       playSound('friendRequest');
+    });
+    // A moderator kicked, banned or timed me out: refresh my realm list and say so.
+    socket.on('realm-moderated', ({ serverId, action }: { serverId: string; action: string }) => {
+      void fetchServersRef.current();
+      if (action === 'kick' || action === 'ban') {
+        if (activeServerIdRef.current === serverId) { setActiveServer(null); setActiveChannel(null); setIsHome(true); }
+        showToast(action === 'ban' ? 'You were banned from a realm.' : 'You were removed from a realm.', true);
+      } else if (action === 'timeout') {
+        showToast('A moderator timed you out in a realm.', true);
+      }
     });
     socket.on('friend-request-updated', ({ action }: { action?: string }) => {
       fetchFriendsRef.current();
@@ -815,6 +874,32 @@ export default function AppPage() {
     if (res.ok) setServers(await res.json());
   }, [token, router]);
 
+  useEffect(() => { activeServerIdRef.current = activeServer?.id ?? null; }, [activeServer]);
+  // What I may do in the open realm (edit channels, moderate), so only working tools are shown.
+  useEffect(() => {
+    if (!activeServer || !token) return;
+    let alive = true;
+    fetch(`/api/servers/${activeServer.id}/access`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(a => { if (alive) setRealmAccess(a); })
+      .catch(() => { if (alive) setRealmAccess(null); });
+    return () => { alive = false; };
+  }, [activeServer, token]);
+
+  useEffect(() => { fetchServersRef.current = fetchServers; }, [fetchServers]);
+
+  // Ask once, on the first click, whether Bimzi may show desktop notifications for mentions and DMs.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'default') return;
+    if (localStorage.getItem('bimzi.notifAsked')) return;
+    const ask = () => {
+      localStorage.setItem('bimzi.notifAsked', '1');
+      void Notification.requestPermission();
+    };
+    window.addEventListener('pointerdown', ask, { once: true });
+    return () => window.removeEventListener('pointerdown', ask);
+  }, []);
+
   const fetchFriends = useCallback(async () => {
     if (!token) return;
     const res = await fetch('/api/friends', { headers: { Authorization: `Bearer ${token}` } });
@@ -904,6 +989,7 @@ export default function AppPage() {
     setShowPins(false);
     setSearchResults(null);
     setEditingMsgId(null);
+    setOpenThreadId(null);
     setUnread(u => { if (!u[channelId]) return u; const n = { ...u }; delete n[channelId]; return n; });
     void loadChannelMessages(channelId).then(list => {
       if (!list || activeChannelRef.current?.id !== channelId) return; // switched away meanwhile
@@ -1566,13 +1652,19 @@ export default function AppPage() {
   };
 
   /* ─── Messages ──────────────────────────────────────────── */
+  const jumpToMessage = (id: string) => {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) { showToast('That message is too far back to show here.', true); return; }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.animate([{ background: 'color-mix(in srgb, var(--aura, #8b7cf6) 22%, transparent)' }, { background: 'transparent' }], { duration: 1600, easing: 'ease-out' });
+  };
+  const showChatError = (text: string) => { setChatError(text); setTimeout(() => setChatError(''), 4000); };
   const sendMessage = async (attachedFile?: string) => {
     if ((!newMessage.trim() && !attachedFile) || !activeChannel || !token) return;
-    const content = replyTo ? `> @${replyTo.user.username}: ${replyTo.content.slice(0, 60)}\n${newMessage}` : newMessage;
     const res = await fetch(`/api/channels/${activeChannel.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ content: content || '📎', fileUrl: attachedFile }),
+      body: JSON.stringify({ content: newMessage.trim() || '📎', fileUrl: attachedFile, replyToId: replyTo?.id }),
     });
     if (res.ok) {
       const msg = await res.json();
@@ -1580,6 +1672,9 @@ export default function AppPage() {
       setMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
       setNewMessage('');
       setReplyTo(null);
+    } else {
+      const data = await res.json().catch(() => ({}));
+      showChatError(data.error || 'Message not sent. Try again.');
     }
   };
 
@@ -1603,40 +1698,23 @@ export default function AppPage() {
     input?.click();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, forDm: boolean) => {
+  /** Files go to the server first (with a progress bar), then the message carries a short link instead of the file itself. */
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, forDm: boolean) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.type.startsWith('image/')) {
-      const img = new Image();
-      const url = URL.createObjectURL(file);
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxDim = 900;
-        let w = img.width, h = img.height;
-        if (w > maxDim || h > maxDim) {
-          if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
-          else { w = Math.round((w * maxDim) / h); h = maxDim; }
-        }
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        URL.revokeObjectURL(url);
-        if (forDm) sendDirectMessage(dataUrl);
-        else sendMessage(dataUrl);
-      };
-      img.src = url;
-    } else {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const dataUrl = reader.result as string;
-        if (forDm) sendDirectMessage(dataUrl);
-        else sendMessage(dataUrl);
-      };
-      reader.readAsDataURL(file);
-    }
     e.target.value = '';
+    if (!file || !token) return;
+    const bad = checkFile(file);
+    if (bad) { showToast(bad, true); return; }
+    setUpload({ name: file.name, progress: 0 });
+    try {
+      const up = await uploadFile(file, token, p => setUpload({ name: file.name, progress: p }));
+      if (forDm) await sendDirectMessage(up.url);
+      else await sendMessage(up.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Upload failed. Try again.', true);
+    } finally {
+      setUpload(null);
+    }
   };
 
   const isChannelMessage = (msgId: string) => messages.some(m => m.id === msgId);
@@ -1644,7 +1722,6 @@ export default function AppPage() {
   const emitChannelEvent = (type: string, payload: unknown) => {
     if (activeChannel) socket?.emit('channel-event', { channelId: activeChannel.id, type, payload });
   };
-  const showChatError = (text: string) => { setChatError(text); setTimeout(() => setChatError(''), 4000); };
 
   const saveEdit = async (msgId: string) => {
     const content = editDraftRef.current.trim();
@@ -1937,6 +2014,30 @@ export default function AppPage() {
     setActiveChannel(cur => (cur?.id === ch.id ? channels.find(c => c.type === 'TEXT' && c.id !== ch.id) || null : cur));
   };
 
+  const openChannelEdit = (ch: Channel) => setChannelEdit({ channel: ch, name: ch.name, topic: ch.topic || '', slowmodeSec: ch.slowmodeSec || 0 });
+  const saveChannelEdit = async () => {
+    if (!activeServer || !channelEdit) return;
+    const { channel, name, topic, slowmodeSec } = channelEdit;
+    const body: Record<string, unknown> = {};
+    if (name.trim() !== channel.name) body.name = name;
+    if (topic.trim() !== (channel.topic || '')) body.topic = topic;
+    if (slowmodeSec !== (channel.slowmodeSec || 0)) body.slowmodeSec = slowmodeSec;
+    if (!Object.keys(body).length) { setChannelEdit(null); return; }
+    const res = await fetch(`/api/servers/${activeServer.id}/channels/${channel.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast(data.error || 'Could not save the channel.', true); return; }
+    const next: Channel = { ...channel, name: data.name, topic: data.topic, slowmodeSec: data.slowmodeSec };
+    setChannels(prev => prev.map(c => c.id === next.id ? { ...c, ...next } : c));
+    setActiveChannel(cur => cur?.id === next.id ? { ...cur, ...next } : cur);
+    socket?.emit('channel-event', { channelId: next.id, type: 'channel-updated', payload: next });
+    setChannelEdit(null);
+    showToast('Channel saved');
+  };
+
   const joinServerByInvite = async () => {
     if (!joinInviteInput.trim() || !token) return;
     setJoinServerError('');
@@ -2095,6 +2196,7 @@ export default function AppPage() {
         onMouseLeave={() => { setHovered(false); setShowInlineEmoji(false); }}
         onContextMenu={handleContextMenu}
         style={{ position: 'relative' }}
+        id={`msg-${msgId}`}
       >
         {/* ── Discord hover action bar ── */}
         {hovered && !showContextMenu && (
@@ -2107,8 +2209,13 @@ export default function AppPage() {
               <SmilePlus size={16} />
             </button>
             {'user' in msg && (
-              <button className={styles.msgHoverBtn} title="Reply" onClick={() => setReplyTo(msg as Message)}>
+              <button className={styles.msgHoverBtn} title="Reply" onClick={() => { setReplyTo(msg as Message); msgInputRef.current?.focus(); }}>
                 <CornerUpLeft size={16} />
+              </button>
+            )}
+            {'user' in msg && !(msg as Message).threadParentId && (
+              <button className={styles.msgHoverBtn} title={(msg as Message).threadCount ? 'Open thread' : 'Create thread'} onClick={() => setOpenThreadId(msgId)}>
+                <MessageSquareText size={16} />
               </button>
             )}
             {isOwn && 'user' in msg && (
@@ -2154,8 +2261,13 @@ export default function AppPage() {
               </div>
               <div className={styles.ctxDivider} />
               {'user' in msg && (
-                <button className={styles.ctxItem} onClick={() => { setReplyTo(msg as Message); closeCtx(); }}>
+                <button className={styles.ctxItem} onClick={() => { setReplyTo(msg as Message); closeCtx(); msgInputRef.current?.focus(); }}>
                   <CornerUpLeft size={15} /> Reply
+                </button>
+              )}
+              {'user' in msg && !(msg as Message).threadParentId && (
+                <button className={styles.ctxItem} onClick={() => { setOpenThreadId(msgId); closeCtx(); }}>
+                  <MessageSquareText size={15} /> {(msg as Message).threadCount ? 'Open Thread' : 'Create Thread'}
                 </button>
               )}
               {isOwn && 'user' in msg && (
@@ -2217,6 +2329,13 @@ export default function AppPage() {
               <span className={styles.messageTimestamp}>{fmtDate(msg.createdAt)} at {fmt(msg.createdAt)}</span>
             </div>
           )}
+          {'replyTo' in msg && msg.replyTo && (
+            <button type="button" className={chatStyles.quote} onClick={() => jumpToMessage(msg.replyTo!.id)} title="Jump to the original message">
+              <CornerUpLeft size={12} aria-hidden />
+              <strong>@{msg.replyTo.user.displayName || msg.replyTo.user.username}</strong>
+              <span>{msg.replyTo.content && msg.replyTo.content !== '📎' ? msg.replyTo.content.split('\n')[0].slice(0, 120) : 'Attachment'}</span>
+            </button>
+          )}
           {isReply && (
             <div className={styles.replyPreview}>
               <CornerUpLeft size={10} style={{ flexShrink: 0 }} />
@@ -2226,13 +2345,9 @@ export default function AppPage() {
             </div>
           )}
           {/* File / Image Attachment */}
-          {('fileUrl' in msg && msg.fileUrl) ? (
-            msg.fileUrl.startsWith('data:image') ? (
-              <img src={msg.fileUrl} alt="attachment" className={styles.msgImage} />
-            ) : (
-              <a href={msg.fileUrl} download="attachment" className={styles.msgFileLink}>📎 Download file</a>
-            )
-          ) : msg.content.includes('data:image') ? (
+          {msg.fileUrl && msg.fileUrl.startsWith('data:') ? (
+            <Attachment url={msg.fileUrl} />
+          ) : !msg.fileUrl && msg.content.includes('data:image') ? (
             <img src={msg.content.substring(msg.content.indexOf('data:image'))} alt="attachment" className={styles.msgImage} />
           ) : null}
 
@@ -2252,7 +2367,7 @@ export default function AppPage() {
               />
               <div className={styles.editHint}>escape to <button onClick={() => setEditingMsgId(null)}>cancel</button> • enter to <button onClick={() => saveEdit(msgId)}>save</button></div>
             </div>
-          ) : (!msg.content.startsWith('data:image')) && (
+          ) : (!msg.content.startsWith('data:image')) && !(msg.fileUrl && msg.content === '📎') && (
             <p className={styles.messageText}>
               <MessageContent
                 me={user.username}
@@ -2261,6 +2376,12 @@ export default function AppPage() {
               {'editedAt' in msg && msg.editedAt && <span className={styles.editedTag} title={new Date(msg.editedAt).toLocaleString()}> (edited)</span>}
               {'pinned' in msg && msg.pinned && <Pin size={11} className={styles.pinnedTag} aria-label="Pinned" />}
             </p>
+          )}
+          {msg.fileUrl && !msg.fileUrl.startsWith('data:') && <Attachment url={msg.fileUrl} />}
+          {'threadCount' in msg && (msg.threadCount || 0) > 0 && (
+            <button type="button" className={chatStyles.threadLink} onClick={() => setOpenThreadId(msgId)}>
+              <MessageSquareText size={13} aria-hidden /> {msg.threadCount === 1 ? '1 reply' : `${msg.threadCount} replies`}
+            </button>
           )}
           {Object.keys(msgReactions).length > 0 && (
             <div className={styles.reactionsRow}>
@@ -2523,6 +2644,18 @@ export default function AppPage() {
 
     return (
       <form className={styles.inputContainer} onSubmit={handleFormSubmit}>
+        {upload && (
+          <div className={chatStyles.uploading} role="status">
+            <span>Uploading {upload.name.length > 32 ? upload.name.slice(0, 30) + '…' : upload.name}</span>
+            <span className={chatStyles.uploadBar}><i style={{ width: `${Math.round(upload.progress * 100)}%` }} /></span>
+            <span>{Math.round(upload.progress * 100)}%</span>
+          </div>
+        )}
+        {!forDm && (activeChannel?.slowmodeSec || 0) > 0 && !realmAccess?.canManageChannels && (
+          <div className={chatStyles.composerNote} style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 6px 4px' }}>
+            <Timer size={13} aria-hidden /> Slow mode is on: one message every {shortWait(activeChannel?.slowmodeSec || 0)}.
+          </div>
+        )}
         {replyTo && !forDm && (
           <div className={styles.replyBar}>
             <CornerUpLeft size={14} />
@@ -2531,10 +2664,10 @@ export default function AppPage() {
           </div>
         )}
         <div className={styles.inputWrapper}>
-          <button type="button" className={styles.inputActionBtn} onClick={() => handleFileAttach(forDm)} title="Attach File">
+          <button type="button" className={styles.inputActionBtn} onClick={() => handleFileAttach(forDm)} title="Attach a file (up to 25 MB)" disabled={Boolean(upload)}>
             <Paperclip size={18} />
           </button>
-          <input ref={forDm ? dmFileInputRef : fileInputRef} type="file" accept="image/*,video/*,.pdf,.doc,.docx,.txt" style={{ display: 'none' }} onChange={e => handleFileChange(e, forDm)} />
+          <input ref={forDm ? dmFileInputRef : fileInputRef} type="file" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip" style={{ display: 'none' }} onChange={e => { void handleFileChange(e, forDm); }} />
           <input
             ref={forDm ? dmInputRef : msgInputRef}
             className={styles.messageInput}
@@ -2975,8 +3108,12 @@ export default function AppPage() {
                 <div className={styles.chatHeaderLeft}>
                   {activeChannel.type === 'TEXT' ? <Hash size={20} className={styles.chatHeaderHash} /> : <Volume2 size={20} className={styles.chatHeaderHash} />}
                   <span className={styles.chatHeaderName}>{activeChannel.name}</span>
+                  {activeChannel.topic && <span className={chatStyles.topic} title={activeChannel.topic}>{activeChannel.topic}</span>}
                 </div>
                 <div className={styles.chatHeaderActions}>
+                  {realmAccess?.canManageChannels && (
+                    <button className={styles.chatHeaderBtn} onClick={() => openChannelEdit(activeChannel)} title="Edit channel" aria-label="Edit channel"><Settings size={18} /></button>
+                  )}
                   {activeChannel.type === 'TEXT' && (
                     <>
                       <button className={`${styles.chatHeaderBtn} ${showPins ? styles.chatHeaderBtnActive : ''}`} onClick={openPins} title="Pinned Messages"><Pin size={18} /></button>
@@ -3035,8 +3172,20 @@ export default function AppPage() {
                     )
                   )}
                 </div>
+                {openThreadId && activeChannel.type === 'TEXT' && token && (
+                  <ThreadPanel
+                    key={openThreadId}
+                    channelId={activeChannel.id}
+                    parentId={openThreadId}
+                    token={token}
+                    socket={socket}
+                    me={{ id: user.id, username: user.username }}
+                    onClose={() => setOpenThreadId(null)}
+                    onCount={(pid, count) => setMessages(prev => prev.map(m => m.id === pid && m.threadCount !== count ? { ...m, threadCount: count } : m))}
+                  />
+                )}
                 {/* Members sidebar */}
-                {showMembers && activeChannel.type === 'TEXT' && (
+                {showMembers && !openThreadId && activeChannel.type === 'TEXT' && (
                   <div className={`${styles.memberList} ${mobileMembersOpen ? styles.mobileMembersDrawerOpen : ''}`}>
                     <div className={styles.memberCategory}>Online — {serverMembers.filter(m => isUserOnline(m.id)).length}</div>
                     {serverMembers.filter(m => isUserOnline(m.id)).map(m => (
@@ -3432,7 +3581,7 @@ export default function AppPage() {
                       </div>
                       <button style={{ padding: '6px 14px', borderRadius: 6, background: 'var(--accent)', border: 'none', color: '#fff', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }} onClick={() => {
                         if ('Notification' in window) {
-                          Notification.requestPermission().then(p => alert(p === 'granted' ? '✅ Notifications enabled!' : '❌ Permission denied'));
+                          Notification.requestPermission().then(p => showToast(p === 'granted' ? 'Desktop notifications are on' : 'Notifications are blocked. Allow them in your browser settings.', p !== 'granted'));
                         }
                       }}>Enable</button>
                     </div>
@@ -3469,6 +3618,7 @@ export default function AppPage() {
                   <div key={ch.id} className={styles.realmChannelRow}>
                     {ch.type === 'TEXT' ? <Hash size={15} /> : <Volume2 size={15} />}
                     <span>{ch.name}</span>
+                    <button onClick={() => { setShowServerSettings(false); openChannelEdit(ch); }} title={`Edit ${ch.name}`} aria-label={`Edit ${ch.name}`}><Pencil size={14} /></button>
                     <button onClick={() => deleteChannel(ch)} title={`Delete ${ch.name}`} aria-label={`Delete ${ch.name}`} disabled={channels.length <= 1}><Trash2 size={14} /></button>
                   </div>
                 ))}
@@ -3476,6 +3626,10 @@ export default function AppPage() {
               <button className="btn-secondary" style={{ marginTop: 8 }} onClick={() => { setShowServerSettings(false); setNewChannelType('TEXT'); setCreateChannelError(''); setShowCreateChannel(true); }}><Plus size={14} /> Create channel</button>
 
               {serverActionError && <div className={styles.formError} role="alert">{serverActionError}</div>}
+
+              {realmAccess?.canModerate && token && (
+                <RealmModeration serverId={activeServer.id} token={token} onDone={text => showToast(text)} />
+              )}
 
               <div className={styles.dangerZone}>
                 <div>
@@ -3485,6 +3639,37 @@ export default function AppPage() {
                 <button className={styles.dangerBtn} onClick={leaveOrDeleteServer}><Trash2 size={14} /> Delete realm</button>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── CHANNEL SETTINGS MODAL ── */}
+      <AnimatePresence>
+        {channelEdit && (
+          <motion.div className={styles.modalOverlay} onClick={() => setChannelEdit(null)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.form className={styles.modal} onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); void saveChannelEdit(); }}
+              initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <button type="button" className={styles.modalCloseX} onClick={() => setChannelEdit(null)} aria-label="Close"><X size={18} /></button>
+              <h2 className={styles.modalTitle}>Edit {channelEdit.channel.type === 'TEXT' ? '#' : ''}{channelEdit.channel.name}</h2>
+              <label className={styles.settingsLabel} htmlFor="ch-name">Channel name</label>
+              <input id="ch-name" className={styles.modalInput} value={channelEdit.name} maxLength={40} onChange={e => setChannelEdit(c => c && { ...c, name: e.target.value })} />
+              {channelEdit.channel.type === 'TEXT' && (
+                <>
+                  <label className={styles.settingsLabel} htmlFor="ch-topic">Topic</label>
+                  <textarea id="ch-topic" className={styles.modalInput} rows={3} maxLength={1024} placeholder="Tell people what this channel is for"
+                    value={channelEdit.topic} onChange={e => setChannelEdit(c => c && { ...c, topic: e.target.value })} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
+                  <label className={styles.settingsLabel} htmlFor="ch-slow">Slow mode</label>
+                  <select id="ch-slow" className={styles.modalInput} value={channelEdit.slowmodeSec} onChange={e => setChannelEdit(c => c && { ...c, slowmodeSec: Number(e.target.value) })}>
+                    {SLOWMODE_STEPS.map(sec => <option key={sec} value={sec}>{sec === 0 ? 'Off' : shortWait(sec)}</option>)}
+                  </select>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '-4px 0 12px' }}>Members wait this long between messages. Moderators are not limited.</p>
+                </>
+              )}
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button type="button" className="btn-secondary" onClick={() => setChannelEdit(null)}>Cancel</button>
+                <button type="submit" className="btn-primary">Save changes</button>
+              </div>
+            </motion.form>
           </motion.div>
         )}
       </AnimatePresence>
@@ -3535,6 +3720,24 @@ export default function AppPage() {
                       }}>
                         <UserPlus size={14} /> Add Friend
                       </button>
+                    )}
+                    {!isHome && activeServer && realmAccess?.canModerate && token && selectedUserForProfile.id !== activeServer.ownerId
+                      && serverMembers.some(m => m.id === selectedUserForProfile.id) && (
+                      <ModerationTools
+                        serverId={activeServer.id}
+                        serverName={activeServer.name}
+                        target={selectedUserForProfile}
+                        token={token}
+                        socket={socket}
+                        onDone={text => {
+                          showToast(text);
+                          if (/kicked|banned/.test(text)) {
+                            const goneId = selectedUserForProfile.id;
+                            setServerMembers(prev => prev.filter(m => m.id !== goneId));
+                            setSelectedUserForProfile(null);
+                          }
+                        }}
+                      />
                     )}
                   </div>
                 )}

@@ -97,6 +97,7 @@ model DirectConversation {
 model DirectMessage {
   id             String   @id @default(uuid())
   content        String
+  fileUrl        String?
   senderId       String
   conversationId String
   createdAt      DateTime @default(now())
@@ -152,6 +153,7 @@ model Server {
   channels Channel[]
   members  ServerMember[]
   roles    ServerRole[]
+  bans     ServerBan[]
 }
 
 model ServerMember {
@@ -160,6 +162,8 @@ model ServerMember {
   userId   String
   roleId   String?
   joinedAt DateTime @default(now())
+  // Moderation: the member cannot send messages or join voice until this time
+  timeoutUntil DateTime?
 
   server Server      @relation(fields: [serverId], references: [id], onDelete: Cascade)
   user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -185,6 +189,9 @@ model Channel {
   name      String
   type      String   @default("TEXT") // TEXT, VOICE
   serverId  String
+  topic     String?
+  // Seconds a member waits between messages (0 = off). Moderators are exempt.
+  slowmodeSec Int    @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -200,14 +207,37 @@ model Message {
   channelId String
   editedAt  DateTime?
   pinned    Boolean   @default(false)
+  // Reply: the message this one answers (shown as a quote above it)
+  replyToId String?
+  // Thread: replies posted in the thread of a parent message, kept out of the main channel view
+  threadParentId String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
   user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   channel   Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
   reactions MessageReaction[]
+  replyTo   Message?          @relation("Replies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[]         @relation("Replies")
+  threadParent  Message?      @relation("Thread", fields: [threadParentId], references: [id], onDelete: Cascade)
+  threadReplies Message[]     @relation("Thread")
 
   @@index([channelId, createdAt])
+  @@index([threadParentId, createdAt])
+}
+
+// A user banned from a realm cannot join it again with an invite until unbanned.
+model ServerBan {
+  id        String   @id @default(uuid())
+  serverId  String
+  userId    String
+  byId      String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
 }
 
 model MessageReaction {

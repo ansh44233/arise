@@ -183,7 +183,7 @@ app.prepare().then(() => {
 
     // Edits, deletes, reactions and pins, relayed to everyone viewing the channel.
     // The change itself was already saved (and permission-checked) by the HTTP API.
-    const CHANNEL_EVENTS = new Set(['message-edited', 'message-deleted', 'reactions-updated', 'pin-updated']);
+    const CHANNEL_EVENTS = new Set(['message-edited', 'message-deleted', 'reactions-updated', 'pin-updated', 'channel-updated']);
     socket.on('channel-event', ({ channelId, type, payload } = {}) => {
       if (typeof channelId !== 'string' || !CHANNEL_EVENTS.has(type) || !socket.rooms.has(channelId)) return;
       socket.to(channelId).emit('channel-event', { channelId, type, payload });
@@ -348,6 +348,13 @@ app.prepare().then(() => {
       if (targetSock) targetSock.emit('dm-call-ended');
     });
 
+
+    // Tells a kicked, banned or timed-out member to refresh their realm list. The change itself was saved by the API;
+    // this only prompts a refetch, so a fake event can do no harm.
+    socket.on('realm-moderated', ({ targetUserId, serverId, action } = {}) => {
+      const targetSocketId = userSocketMap.get(targetUserId);
+      if (targetSocketId && typeof serverId === 'string') io.to(targetSocketId).emit('realm-moderated', { serverId, action: String(action || '') });
+    });
 
     // ── FRIEND REQUEST REAL-TIME EVENTS ─────────────
     socket.on('send-friend-request', ({ targetUserId, friendship }) => {

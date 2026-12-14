@@ -103,13 +103,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing conversationId, content or file' }, { status: 400 });
     }
 
-    const finalContent = fileUrl ? (content && content !== '📎' ? `${content}\n${fileUrl}` : fileUrl) : content;
+    // Only the two people in a conversation can post in it.
+    const conversation = await prisma.directConversation.findFirst({
+      where: { id: String(conversationId), OR: [{ userOneId: auth.userId }, { userTwoId: auth.userId }] },
+      select: { id: true },
+    });
+    if (!conversation) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+    if (typeof content === 'string' && content.length > 4000) {
+      return NextResponse.json({ error: 'Messages are limited to 4000 characters' }, { status: 400 });
+    }
+    const safeFile = typeof fileUrl === 'string' && (fileUrl.startsWith('/api/files/') || fileUrl.startsWith('data:image/')) ? fileUrl : null;
 
     const message = await prisma.directMessage.create({
       data: {
-        conversationId,
+        conversationId: conversation.id,
         senderId: auth.userId,
-        content: finalContent,
+        content: typeof content === 'string' && content ? content : '📎',
+        fileUrl: safeFile,
       },
       include: {
         sender: { select: userSelect },

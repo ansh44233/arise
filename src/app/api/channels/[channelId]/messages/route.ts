@@ -5,21 +5,28 @@ import { messageUserSelect } from '@/lib/publicUser';
 import { levelFromXp, messageXp } from '@/lib/progression';
 import { shardsForLevels } from '@/lib/shop';
 import { getChannelAccess, summarizeReactions } from '@/lib/channelAccess';
+import { shortWait, slowmodeWait } from '@/lib/chatRules';
 
 const MAX_LEN = 4000;
 
 const messageInclude = {
   user: { select: messageUserSelect },
   reactions: { select: { emoji: true, userId: true }, orderBy: { createdAt: 'asc' as const } },
+  replyTo: { select: { id: true, content: true, fileUrl: true, user: { select: { id: true, username: true, displayName: true } } } },
+  _count: { select: { threadReplies: true } },
 };
 
-type WithReactionRows<T> = T & { reactions: { emoji: string; userId: string }[] };
+type Shapeable = { reactions: { emoji: string; userId: string }[]; _count: { threadReplies: number } };
 
-function shape<T extends object>(m: WithReactionRows<T>) {
-  return { ...m, reactions: summarizeReactions(m.reactions) };
+function shape<T extends Shapeable>(m: T) {
+  const { _count, ...rest } = m;
+  return { ...rest, reactions: summarizeReactions(m.reactions), threadCount: _count.threadReplies };
 }
 
-/** Last 100 messages of a channel, or up to 50 matches for `?q=` (members only). */
+/**
+ * Last 100 messages of a channel (thread replies left out), up to 50 matches for `?q=`,
+ * or `?thread=<messageId>`: that message and its thread replies (members only).
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ channelId: string }> }
@@ -32,9 +39,22 @@ export async function GET(
     if (!access) return NextResponse.json({ error: 'Channel not found' }, { status: 404 });
     if (!access.isMember) return NextResponse.json({ error: 'Not a member of this server' }, { status: 403 });
 
-    const q = new URL(req.url).searchParams.get('q')?.trim().slice(0, 100);
+    const search = new URL(req.url).searchParams;
+    const threadId = search.get('thread');
+    if (threadId) {
+      const parent = await prisma.message.findFirst({ where: { id: threadId, channelId, threadParentId: null }, include: messageInclude });
+      if (!parent) return NextResponse.json({ error: 'Thread not found' }, { status: 404 });
+      const replies = await prisma.message.findMany({
+        where: { threadParentId: threadId },
+        include: messageInclude,
+        orderBy: { createdAt: 'asc' },
+        take: 200,
+      });
+      return NextResponse.json({ parent: shape(parent), replies: replies.map(shape) });
+    }
+    const q = search.get('q')?.trim().slice(0, 100);
     const messages = await prisma.message.findMany({
-      where: q ? { channelId, content: { contains: q } } : { channelId },
+      where: q ? { channelId, content: { contains: q } } : { channelId, threadParentId: null },
       include: messageInclude,
       orderBy: { createdAt: 'desc' },
       take: q ? 50 : 100,
@@ -62,7 +82,42 @@ export async function POST(
     if (!access) return NextResponse.json({ error: 'Channel not found' }, { status: 404 });
     if (!access.isMember) return NextResponse.json({ error: 'Not a member of this server' }, { status: 403 });
 
-    const { content, fileUrl } = await req.json();
+    if (access.timeoutUntil) {
+      const left = Math.ceil((access.timeoutUntil.getTime() - Date.now()) / 1000);
+      return NextResponse.json({ error: `You are timed out in this realm for ${shortWait(left)} more.` }, { status: 403 });
+    }
+
+    const { content, fileUrl, replyToId, threadParentId } = await req.json();
+
+    // Slow mode: members wait between messages; moderators are exempt.
+    if (!access.canManageMessages) {
+      const channel = await prisma.channel.findUnique({ where: { id: channelId }, select: { slowmodeSec: true } });
+      if (channel && channel.slowmodeSec > 0) {
+        const last = await prisma.message.findFirst({
+          where: { channelId, userId: auth.userId },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        });
+        const wait = slowmodeWait(last?.createdAt ?? null, channel.slowmodeSec, new Date());
+        if (wait > 0) {
+          return NextResponse.json({ error: `Slow mode is on. You can send again in ${shortWait(wait)}.`, retryAfter: wait }, { status: 429 });
+        }
+      }
+    }
+
+    // Replies and threads must point at a message in this same channel. A thread lives under a top-level message.
+    let replyId: string | null = null;
+    if (typeof replyToId === 'string' && replyToId) {
+      const target = await prisma.message.findFirst({ where: { id: replyToId, channelId }, select: { id: true } });
+      if (!target) return NextResponse.json({ error: 'The message you replied to is gone.' }, { status: 400 });
+      replyId = target.id;
+    }
+    let threadId: string | null = null;
+    if (typeof threadParentId === 'string' && threadParentId) {
+      const parent = await prisma.message.findFirst({ where: { id: threadParentId, channelId, threadParentId: null }, select: { id: true } });
+      if (!parent) return NextResponse.json({ error: 'That thread is gone.' }, { status: 400 });
+      threadId = parent.id;
+    }
 
     if (!content && !fileUrl) {
       return NextResponse.json({ error: 'Message content or file is required' }, { status: 400 });
@@ -74,9 +129,11 @@ export async function POST(
     const message = await prisma.message.create({
       data: {
         content: content || '📎',
-        fileUrl: fileUrl || null,
+        fileUrl: typeof fileUrl === 'string' && (fileUrl.startsWith('/api/files/') || fileUrl.startsWith('data:image/')) ? fileUrl : null,
         userId: auth.userId,
         channelId,
+        replyToId: replyId,
+        threadParentId: threadId,
       },
       include: messageInclude,
     });

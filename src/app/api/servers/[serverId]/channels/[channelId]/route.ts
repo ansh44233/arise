@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { cleanChannelName, getServerAccess } from '@/lib/serverAccess';
+import { cleanSlowmode, cleanTopic } from '@/lib/chatRules';
 
 type Ctx = { params: Promise<{ serverId: string; channelId: string }> };
 
@@ -19,18 +20,33 @@ async function load(req: Request, params: Ctx['params']) {
   return { channel, serverId };
 }
 
-// PATCH - { name } renames a channel
+// PATCH - { name?, topic?, slowmodeSec? } renames a channel or changes its topic and slow mode
 export async function PATCH(req: Request, { params }: Ctx) {
   try {
     const r = await load(req, params);
     if ('error' in r) return r.error;
     const body = await req.json().catch(() => ({}));
-    const name = cleanChannelName(body.name, r.channel.type === 'VOICE' ? 'VOICE' : 'TEXT');
-    if (!name) return NextResponse.json({ error: 'Channel name must be 1 to 40 characters.' }, { status: 400 });
-    const channel = await prisma.channel.update({ where: { id: r.channel.id }, data: { name } });
+    const data: { name?: string; topic?: string | null; slowmodeSec?: number } = {};
+    if (body.name !== undefined) {
+      const name = cleanChannelName(body.name, r.channel.type === 'VOICE' ? 'VOICE' : 'TEXT');
+      if (!name) return NextResponse.json({ error: 'Channel name must be 1 to 40 characters.' }, { status: 400 });
+      data.name = name;
+    }
+    if (body.topic !== undefined) {
+      const topic = cleanTopic(body.topic);
+      if (topic === null) return NextResponse.json({ error: 'Topics can be up to 1024 characters.' }, { status: 400 });
+      data.topic = topic || null;
+    }
+    if (body.slowmodeSec !== undefined) {
+      const slow = cleanSlowmode(body.slowmodeSec);
+      if (slow === null) return NextResponse.json({ error: 'Pick a slow mode from the list.' }, { status: 400 });
+      data.slowmodeSec = slow;
+    }
+    if (!Object.keys(data).length) return NextResponse.json({ error: 'Nothing to change.' }, { status: 400 });
+    const channel = await prisma.channel.update({ where: { id: r.channel.id }, data });
     return NextResponse.json(channel);
   } catch (error) {
-    console.error('Rename channel error:', error);
+    console.error('Update channel error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

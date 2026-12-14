@@ -1,0 +1,87 @@
+/* Attachments */
+.mediaLink { display: inline-block; margin-top: 6px; border-radius: 10px; overflow: hidden; line-height: 0; }
+.image { max-width: min(420px, 100%); max-height: 320px; display: block; object-fit: contain; background: rgba(255,255,255,0.03); }
+.mediaLink:hover .image { filter: brightness(0.92); }
+.video { display: block; margin-top: 6px; max-width: min(480px, 100%); max-height: 320px; border-radius: 10px; background: #000; }
+.audio { display: block; margin-top: 6px; width: min(360px, 100%); }
+.file {
+  display: inline-flex; align-items: center; gap: 10px; margin-top: 6px; padding: 10px 14px; max-width: min(360px, 100%);
+  border-radius: 10px; background: var(--bg-secondary); border: 1px solid var(--border-strong);
+  color: var(--text-link); text-decoration: none; font-size: 0.875rem;
+}
+.file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file:hover { background: var(--bg-hover); }
+
+/* Reply quote above a message */
+.quote {
+  display: flex; align-items: center; gap: 6px; max-width: 100%; margin: 0 0 4px; padding: 0 0 0 10px;
+  border: none; border-left: 2px solid color-mix(in srgb, var(--aura, #8b7cf6) 60%, transparent);
+  background: none; color: var(--text-muted); font: inherit; font-size: 0.8125rem; cursor: pointer; text-align: left;
+}
+.quote strong { color: var(--text-secondary); font-weight: 600; flex-shrink: 0; }
+.quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote:hover span { color: var(--text-primary); }
+
+/* "3 replies" thread link under a message */
+.threadLink {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--aura, #8b7cf6) 35%, transparent);
+  background: color-mix(in srgb, var(--aura, #8b7cf6) 10%, transparent);
+  color: var(--text-secondary); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+}
+.threadLink:hover { color: var(--text-primary); background: color-mix(in srgb, var(--aura, #8b7cf6) 18%, transparent); }
+
+/* Thread side panel */
+.thread {
+  width: 380px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); background: var(--bg-secondary);
+}
+.threadHead { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
+.threadHead h3 { margin: 0; font-size: 0.95rem; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.threadHead button { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 4px; border-radius: 6px; display: flex; }
+.threadHead button:hover { color: var(--text-primary); background: var(--bg-hover); }
+.threadBody { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.threadParent { padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
+.threadCount { font-size: 0.75rem; color: var(--text-muted); }
+.row { display: flex; gap: 10px; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; background: var(--accent) center / cover; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 0.8rem; }
+.rowMain { min-width: 0; flex: 1; }
+.rowMeta { display: flex; gap: 8px; align-items: baseline; font-size: 0.8rem; color: var(--text-muted); }
+.rowMeta strong { color: var(--text-primary); font-size: 0.9rem; }
+.rowText { margin: 2px 0 0; font-size: 0.9rem; line-height: 1.4; word-wrap: break-word; }
+.threadEmpty { color: var(--text-muted); font-size: 0.85rem; text-align: center; padding: 16px 0; }
+.composer { padding: 10px 12px 14px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
+.composerBox { display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px; border-radius: 10px; background: var(--bg-input, rgba(255,255,255,0.05)); }
+.composerBox textarea { flex: 1; resize: none; border: none; outline: none; background: none; color: var(--text-primary); font: inherit; font-size: 0.9rem; max-height: 140px; padding: 6px 2px; }
+.composerBox button { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 6px; border-radius: 6px; display: flex; }
+.composerBox button:hover:not(:disabled) { color: var(--text-primary); }
+.composerBox button:disabled { opacity: 0.4; cursor: default; }
+.composerNote { font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; }
+.composerError { font-size: 0.78rem; color: #f87171; margin-top: 6px; }
+
+/* Upload progress chip in the main composer */
+.uploading { display: flex; align-items: center; gap: 10px; padding: 6px 12px; margin: 0 0 6px; border-radius: 8px; background: var(--bg-secondary); font-size: 0.8rem; color: var(--text-secondary); }
+.uploadBar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.uploadBar i { display: block; height: 100%; background: var(--aura, #8b7cf6); transition: width 0.15s linear; }
+
+/* Channel topic in the header */
+.topic {
+  min-width: 0; flex: 1; margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--border-subtle, rgba(255,255,255,0.12));
+  color: var(--text-muted); font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Moderation tools in a profile popup */
+.modTools { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08)); display: flex; flex-direction: column; gap: 8px; }
+.modTools h4 { margin: 0; font-size: 0.72rem; letter-spacing: 0.02em; color: var(--text-muted); font-weight: 600; }
+.modRow { display: flex; gap: 6px; flex-wrap: wrap; }
+.modRow select, .modRow input { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--bg-input, rgba(255,255,255,0.05)); color: var(--text-primary); font: inherit; font-size: 0.82rem; }
+.modBtn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.modBtn:hover { background: var(--bg-hover); }
+.modDanger { color: #fca5a5; border-color: rgba(248,113,113,0.4); }
+.modDanger:hover { background: rgba(248,113,113,0.12); }
+.modNote { font-size: 0.78rem; color: var(--text-muted); }
+
+@media (max-width: 900px) {
+  .thread { position: fixed; inset: 0; width: auto; z-index: 60; }
+  .topic { display: none; }
+}
