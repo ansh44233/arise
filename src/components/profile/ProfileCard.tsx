@@ -33,8 +33,8 @@ export interface ProfileData {
 }
 
 const BADGES: Record<string, { label: string; Icon: typeof Crown; color: string }> = {
-  ASCENDED: { label: 'Ascended: supports Arise', Icon: Gem, color: '#ffd36e' },
-  STAFF: { label: 'Arise staff', Icon: Shield, color: '#ff7ac6' },
+  ASCENDED: { label: 'Ascended: supports Bimzi', Icon: Gem, color: '#ffd36e' },
+  STAFF: { label: 'Bimzi staff', Icon: Shield, color: '#ff7ac6' },
   EARLY_SUPPORTER: { label: 'First light: one of the first ten travellers', Icon: Sunrise, color: '#f5c451' },
   OWNER: { label: 'Realm founder: owns a server', Icon: Crown, color: '#d9b56a' },
   ACTIVE_DEV: { label: 'Realm builder: founded two or more servers', Icon: Hammer, color: '#7ee0a1' },

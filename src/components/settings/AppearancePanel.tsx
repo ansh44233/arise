@@ -50,7 +50,7 @@ export default function AppearancePanel() {
       <h2 className={styles.title}>Appearance</h2>
       <section className={styles.card}>
         <h3 className={styles.cardTitle}>Text size</h3>
-        <p className={styles.cardHint}>Changes the size of all text in Arise on this device.</p>
+        <p className={styles.cardHint}>Changes the size of all text in Bimzi on this device.</p>
         <div className={styles.segment} role="radiogroup" aria-label="Text size">
           {TEXT_SIZES.map(t => (
             <button

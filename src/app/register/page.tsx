@@ -1,5 +1,6 @@
 "use client";
 
+import BimziMark from '@/components/brand/BimziMark';
 import { finishOnboarding } from '@/lib/pendingClass';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -104,7 +105,7 @@ export default function RegisterPage() {
     <div className={styles.authPage}>
       <div className={styles.authBackdrop} aria-hidden />
       <motion.div className={`glass-panel ${styles.authCard}`} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <div className={styles.brand}>ARISE</div>
+        <div className={styles.brand}><BimziMark size={64} animate /><span>BIMZI</span></div>
         {step === 'form' ? (
           <>
             <h1 className={styles.authTitle}>Create your account</h1>

@@ -33,6 +33,10 @@ export default function WelcomePage() {
   /** Only people replaying the story (?replay=1) may skip it. */
   const [canSkip, setCanSkip] = useState(false);
   const rootRef = useRef<HTMLElement | null>(null);
+  /** Which line is being spoken and how many of its characters, so the words light up with the voice. */
+  const [spoken, setSpoken] = useState({ line: -1, chars: 0 });
+  /** All story pictures are downloaded and decoded before the story starts, so nothing pops in mid-scene. */
+  const [ready, setReady] = useState(false);
 
   // Depth: the picture and the particles drift against each other as the pointer moves or the phone tilts.
   useEffect(() => {
@@ -72,8 +76,20 @@ export default function WelcomePage() {
     (async () => {
       if (await probe('/art/story/scene-1.mp4', 'video')) { setVideos(true); return; }
       for (const ext of ['webp', 'png', 'jpg']) {
-        if (await probe(`/art/story/scene-1.${ext}`, 'image')) { setStillExt(ext); return; }
+        if (await probe(`/art/story/scene-1.${ext}`, 'image')) {
+          setStillExt(ext);
+          const hd = window.matchMedia('(orientation: portrait), (min-resolution: 1.5dppx)').matches && ext === 'webp';
+          const all = STORY.map((_, i) => {
+            const img = new Image();
+            img.src = hd ? `/art/story/scene-${i + 1}-hd.webp` : `/art/story/scene-${i + 1}.${ext}`;
+            return img.decode().catch(() => undefined);
+          });
+          await Promise.race([Promise.all(all), new Promise(r => setTimeout(r, 9000))]);
+          setReady(true);
+          return;
+        }
       }
+      setReady(true);
     })();
   }, []);
 
@@ -118,13 +134,22 @@ export default function WelcomePage() {
     const id = ++runId.current;
     for (let i = from; i < STORY.length; i++) {
       setScene(i);
+      setSpoken({ line: -1, chars: 0 });
       if (i === 1) ambience.current?.shatter();
       const s = STORY[i];
       const minWait = new Promise(r => setTimeout(r, s.minMs));
-      await new Promise(r => setTimeout(r, 700)); // let the picture land before the voice starts
+      await new Promise(r => setTimeout(r, 650)); // let the picture land first
       if (id !== runId.current) return;
-      await Promise.all([narrator.current?.speak(s.narration, i), minWait]);
-      await new Promise(r => setTimeout(r, 900));
+      await Promise.all([
+        narrator.current?.narrate(
+          s.lines,
+          i,
+          line => { if (id === runId.current) setSpoken({ line, chars: 0 }); },
+          (line, chars) => { if (id === runId.current) setSpoken(prev => (prev.line === line && prev.chars >= chars ? prev : { line, chars })); },
+        ),
+        minWait,
+      ]);
+      await new Promise(r => setTimeout(r, 800));
       if (id !== runId.current) return;
     }
     goChoose();
@@ -194,7 +219,8 @@ export default function WelcomePage() {
 
   return (
     <main className={styles.root} ref={rootRef}>
-      <StoryCanvas scene={phase === 'choose' ? 6 : phase === 'story' ? scene : 0} />
+      {/* The drawn scenes are only a fallback; with real art they would just burn battery underneath it. */}
+      {!(phase === 'story' && (videos || stillExt)) && <StoryCanvas scene={phase === 'choose' ? 6 : phase === 'story' ? scene : 0} />}
 
       {/* Optional pro animation: public/art/story/scene-<n>.mp4 replaces the drawn scene when present. */}
       {phase === 'story' && videos && (
@@ -214,15 +240,13 @@ export default function WelcomePage() {
         <div className={styles.depthBack} aria-hidden="true">
           {/* The previous scene stays underneath and fades out, so scenes dissolve instead of cutting. */}
           {scene > 0 && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={`out-${scene - 1}`} className={`${styles.sceneStill} ${styles.sceneLeaving} ${styles[`move${(scene - 1) % 3}`]}`} src={`/art/story/scene-${scene}.${stillExt}`} alt="" />
+            <SceneImage key={`out-${scene - 1}`} n={scene} ext={stillExt} className={`${styles.sceneStill} ${styles.sceneLeaving} ${styles[`move${(scene - 1) % 3}`]}`} />
           )}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img key={scene} className={`${styles.sceneStill} ${styles[`move${scene % 3}`]}`} src={`/art/story/scene-${scene + 1}.${stillExt}`} alt="" />
+          <SceneImage key={scene} n={scene + 1} ext={stillExt} className={`${styles.sceneStill} ${styles[`move${scene % 3}`]}`} />
         </div>
       )}
       {phase === 'story' && (videos || stillExt) && <div className={styles.depthFront}><SceneFx scene={scene} /></div>}
-      {phase === 'story' && <div className={styles.cinema} aria-hidden="true"><span className={styles.grain} /></div>}
+      {phase === 'story' && <div className={`${styles.cinema} ${styles[`glow${scene}`] || ''}`} aria-hidden="true" />}
 
       {phase === 'story' && scene === 2 && !stillExt && !videos && (
         <div className={styles.cast} aria-hidden="true">
@@ -241,8 +265,8 @@ export default function WelcomePage() {
         <div className={styles.center}>
           <h1 className={styles.gateTitle}>Veyra</h1>
           <p className={styles.gateSub}>Sound on for the full story</p>
-          <button className={styles.primary} onClick={begin} autoFocus>
-            Enter <ChevronRight size={18} />
+          <button className={styles.primary} onClick={begin} autoFocus disabled={!ready}>
+            {ready ? <>Enter <ChevronRight size={18} /></> : 'Loading the story…'}
           </button>
           {canSkip && <button className={styles.textButton} onClick={goChoose}>Skip to choosing a class</button>}
         </div>
@@ -263,8 +287,12 @@ export default function WelcomePage() {
 
       {phase === 'story' && story && (
         <div className={styles.storyText} key={story.id} onClick={canSkip ? () => runStory(scene + 1) : undefined}>
-          {story.lines.map((line, i) => (
-            <p key={i} className={styles.line} style={{ animationDelay: `${0.5 + i * 1.6}s` }}>{line}</p>
+          {story.lines.map((line, i) => i <= spoken.line && (
+            <p key={i} className={styles.line}>
+              {words(line).map(w => (
+                <span key={w.start} className={i < spoken.line || w.start < spoken.chars ? styles.wordOn : styles.word}>{w.text}</span>
+              ))}
+            </p>
           ))}
           <div className={styles.progress}>
             {STORY.map((s, i) => <span key={s.id} className={i <= scene ? styles.dotOn : styles.dot} />)}
@@ -323,5 +351,24 @@ export default function WelcomePage() {
         </div>
       )}
     </main>
+  );
+}
+
+/** Splits a line into words (keeping the spaces) with their start positions. */
+function words(line: string): { text: string; start: number }[] {
+  const out: { text: string; start: number }[] = [];
+  const re = /\S+\s*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) out.push({ text: m[0], start: m.index });
+  return out;
+}
+
+/** A story picture: the 8x file on phones (portrait) and sharp screens, the lighter one elsewhere. */
+function SceneImage({ n, ext, className }: { n: number; ext: string; className: string }) {
+  return (
+    <picture>
+      {ext === 'webp' && <source media="(orientation: portrait), (min-resolution: 1.5dppx)" srcSet={`/art/story/scene-${n}-hd.webp`} />}
+      <img className={className} src={`/art/story/scene-${n}.${ext}`} alt="" decoding="async" />
+    </picture>
   );
 }

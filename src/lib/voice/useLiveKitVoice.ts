@@ -237,7 +237,8 @@ export function useLiveKitVoice(callbacks: Callbacks = {}) {
       });
 
     try {
-      await room.connect(url, token, { autoSubscribe: true });
+      // Retries cover a dropped first attempt on slow or far-away networks.
+      await room.connect(url, token, { autoSubscribe: true, maxRetries: 3, websocketTimeout: 15000, peerConnectionTimeout: 20000 });
     } catch (err) {
       if (roomRef.current === room) roomRef.current = null;
       setStatus('idle');

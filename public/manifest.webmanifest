@@ -1,6 +1,6 @@
 {
-  "name": "Arise",
-  "short_name": "Arise",
+  "name": "Bimzi",
+  "short_name": "Bimzi",
   "description": "Chat, voice and Go Live with your crew in the world of Veyra.",
   "id": "/app",
   "start_url": "/app?source=pwa",

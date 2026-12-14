@@ -88,5 +88,5 @@ export const ASCEND_PERKS: readonly string[] = [
   'Double Shards from the daily reward',
   'The Eclipse frame, the Galaxy effect and the Ascended title',
   'An Ascended badge on your profile',
-  'Supports the people building Arise',
+  'Supports the people building Bimzi',
 ];

@@ -1,8 +1,8 @@
-# Arise Architecture
+# Bimzi Architecture
 
 ## Overview
 
-Arise uses a **WebRTC Mesh** topology for voice/video calls with Socket.IO for signaling.
+Bimzi uses a **WebRTC Mesh** topology for voice/video calls with Socket.IO for signaling.
 
 ## Components
 

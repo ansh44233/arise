@@ -73,7 +73,7 @@ export default function StoryCanvas({ scene }: Props) {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     };
@@ -147,7 +147,7 @@ export default function StoryCanvas({ scene }: Props) {
           ctx.strokeStyle = `rgba(190,210,255,${0.35 * (1 - r / 360)})`;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.arc(cx, cy, Math.max(0, r), 0, Math.PI * 2);
           ctx.stroke();
         }
       }

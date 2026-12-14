@@ -2,13 +2,13 @@
 
 ## General
 
-**Q: Is Arise free to use?**
-A: Yes! Arise is fully open-source under the MIT License.
+**Q: Is Bimzi free to use?**
+A: Yes! Bimzi is fully open-source under the MIT License.
 
 **Q: What browsers are supported?**
 A: Chrome 90+, Firefox 88+, Edge 90+, Safari 15+. WebRTC required.
 
-**Q: Can I self-host Arise?**
+**Q: Can I self-host Bimzi?**
 A: Absolutely. See the Deployment Guide.
 
 ## Voice & Video
@@ -16,7 +16,7 @@ A: Absolutely. See the Deployment Guide.
 **Q: Why cant I hear others in voice channels?**
 A: Check browser microphone permissions and ensure your firewall allows UDP traffic.
 
-**Q: Does Arise support screen sharing?**
+**Q: Does Bimzi support screen sharing?**
 A: Yes, screen sharing is supported in both voice channels and DM calls.
 
 **Q: How many people can be in a voice channel?**

@@ -3,11 +3,11 @@ import "./globals.css";
 import PwaRegister from "@/components/pwa/PwaRegister";
 
 export const metadata: Metadata = {
-  title: "Arise",
+  title: "Bimzi",
   description: "Chat, voice and Go Live with your crew in the world of Veyra.",
   manifest: "/manifest.webmanifest",
-  applicationName: "Arise",
-  appleWebApp: { capable: true, title: "Arise", statusBarStyle: "black-translucent" },
+  applicationName: "Bimzi",
+  appleWebApp: { capable: true, title: "Bimzi", statusBarStyle: "black-translucent" },
   icons: {
     icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
     apple: [{ url: "/icons/icon-180.png", sizes: "180x180" }],

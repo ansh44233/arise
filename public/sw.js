@@ -1,4 +1,4 @@
-// Arise service worker: makes the app installable and quick to open.
+// Bimzi service worker: makes the app installable and quick to open.
 // Live data (API, sockets, voice) always goes to the network.
 const VERSION = 'arise-v1';
 const SHELL = ['/offline.html', '/icons/icon-192.png', '/logo.png'];

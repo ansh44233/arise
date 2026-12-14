@@ -1,4 +1,4 @@
-# Contributing to Arise
+# Contributing to Bimzi
 
 Thank you for your interest in contributing! 🎉
 

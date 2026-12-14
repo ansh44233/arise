@@ -1,20 +1,20 @@
 # Email codes (sign-up and password reset)
 
-Arise sends 6-digit codes by email for sign-up and "Forgot password". It uses plain SMTP, so a free Gmail account works.
+Bimzi sends 6-digit codes by email for sign-up and "Forgot password". It uses plain SMTP, so a free Gmail account works.
 
 ## Free setup with Gmail
 
-1. Use a Gmail account for the app (a new one like `arise.noreply@gmail.com` is best).
+1. Use a Gmail account for the app (a new one like `bimzi.noreply@gmail.com` is best).
 2. Turn on 2-Step Verification: https://myaccount.google.com/security
-3. Make an app password: https://myaccount.google.com/apppasswords (name it "Arise"). Google shows 16 letters.
+3. Make an app password: https://myaccount.google.com/apppasswords (name it "Bimzi"). Google shows 16 letters.
 4. Add to the app's `.env`:
 
 ```
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
-SMTP_USER=arise.noreply@gmail.com
+SMTP_USER=bimzi.noreply@gmail.com
 SMTP_PASS=the16letterapppassword
-MAIL_FROM=Arise <arise.noreply@gmail.com>
+MAIL_FROM=Bimzi <bimzi.noreply@gmail.com>
 ```
 
 5. Restart the app. `GET /api/auth/config` shows `"emailCodes": true`.

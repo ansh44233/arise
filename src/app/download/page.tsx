@@ -9,17 +9,17 @@ const STEPS: Record<Platform, { title: string; Icon: typeof Monitor; steps: stri
   android: {
     title: 'Android',
     Icon: Smartphone,
-    steps: ['Open this page in Chrome.', 'Tap Install app above, or open the ⋮ menu and tap Install app.', 'Arise appears on your home screen like any other app.'],
+    steps: ['Open this page in Chrome.', 'Tap Install app above, or open the ⋮ menu and tap Install app.', 'Bimzi appears on your home screen like any other app.'],
   },
   ios: {
     title: 'iPhone and iPad',
     Icon: Smartphone,
-    steps: ['Open this page in Safari.', 'Tap the Share button, then Add to Home Screen.', 'Tap Add. Arise opens full screen from your home screen.'],
+    steps: ['Open this page in Safari.', 'Tap the Share button, then Add to Home Screen.', 'Tap Add. Bimzi opens full screen from your home screen.'],
   },
   desktop: {
     title: 'Windows, Mac and Linux',
     Icon: Monitor,
-    steps: ['Open this page in Chrome or Edge.', 'Click Install app above, or the install icon at the right end of the address bar.', 'Arise gets its own window, a desktop shortcut and a taskbar icon.'],
+    steps: ['Open this page in Chrome or Edge.', 'Click Install app above, or the install icon at the right end of the address bar.', 'Bimzi gets its own window, a desktop shortcut and a taskbar icon.'],
   },
 };
 
@@ -30,16 +30,16 @@ export default function DownloadPage() {
   return (
     <main className={styles.page}>
       <nav className={styles.nav}>
-        <Link href="/" className={styles.brand}><img src="/icons/icon-192.png" alt="" width={32} height={32} /> Arise</Link>
+        <Link href="/" className={styles.brand}><img src="/icons/icon-192.png" alt="" width={32} height={32} /> Bimzi</Link>
         <Link href="/app" className={styles.navLink}>Open the web app</Link>
       </nav>
 
       <section className={styles.hero}>
-        <img className={styles.icon} src="/icons/icon-512.png" alt="Arise app icon" width={112} height={112} />
-        <h1>Get Arise on every device</h1>
+        <img className={styles.icon} src="/icons/icon-512.png" alt="Bimzi app icon" width={112} height={112} />
+        <h1>Get Bimzi on every device</h1>
         <p>One app for your phone and your computer. It installs straight from the browser, takes a few seconds, and updates itself.</p>
         {installed ? (
-          <div className={styles.done}><Check size={18} /> Arise is installed on this device</div>
+          <div className={styles.done}><Check size={18} /> Bimzi is installed on this device</div>
         ) : canInstall ? (
           <button className={styles.install} onClick={() => { void install(); }}><Download size={18} /> Install app</button>
         ) : (

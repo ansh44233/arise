@@ -53,14 +53,14 @@ export default function Home() {
       <nav className={styles.nav}>
         <Link href="/" className={styles.brand}>
           <img src="/logo.png" alt="" width={34} height={34} />
-          <span>Arise</span>
+          <span>Bimzi</span>
         </Link>
         <div className={styles.navLinks}>
           <a href="#species">Species</a>
           <a href="#features">Features</a>
           <Link href="/download">Download</Link>
         </div>
-        <Link href="/app" className={styles.navCta}>{signedIn ? 'Open Arise' : 'Log in'}</Link>
+        <Link href="/app" className={styles.navCta}>{signedIn ? 'Open Bimzi' : 'Log in'}</Link>
       </nav>
 
       <header className={styles.hero}>
@@ -68,12 +68,12 @@ export default function Home() {
         <div className={styles.heroText}>
           <h1 className={styles.title}>Your crew. Your realm. A world called Veyra.</h1>
           <p className={styles.lead}>
-            Arise is where friends talk, play and stream together, with a fantasy twist.
+            Bimzi is where friends talk, play and stream together, with a fantasy twist.
             Pick your species, open a realm, and grow stronger every time you show up.
           </p>
           <div className={styles.actions}>
             <Link href="/download" className={styles.primary}><Download size={20} /> {downloadLabel}</Link>
-            <Link href="/app" className={styles.secondary}><Globe size={20} /> Open Arise in your browser</Link>
+            <Link href="/app" className={styles.secondary}><Globe size={20} /> Open Bimzi in your browser</Link>
           </div>
         </div>
 
@@ -110,7 +110,7 @@ export default function Home() {
         <img src="/art/story/scene-1.webp" alt="" className={styles.storyArt} loading="lazy" />
         <div className={styles.storyText}>
           <h2>Every legend starts with a story</h2>
-          <p>The first time you open Arise, you watch how Veyra shattered and why its six species still carry the shards. Then you choose who you are.</p>
+          <p>The first time you open Bimzi, you watch how Veyra shattered and why its six species still carry the shards. Then you choose who you are.</p>
         </div>
       </section>
 
@@ -125,7 +125,7 @@ export default function Home() {
       <footer className={styles.footer}>
         <div className={styles.footBrand}>
           <img src="/logo.png" alt="" width={30} height={30} />
-          <span>Arise</span>
+          <span>Bimzi</span>
         </div>
         <div className={styles.footCols}>
           <div>

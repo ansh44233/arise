@@ -13,7 +13,10 @@ export function livekitEnv(): { url: string; apiKey: string; apiSecret: string }
 
 /** Turns the configured URL into one the browser can open; "auto" means this site's own /lk path. */
 export function resolveLivekitUrl(url: string): string {
-  if (url !== 'auto' || typeof window === 'undefined') return url;
-  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${window.location.host}/lk`;
+  if (typeof window === 'undefined') return url;
+  const own = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/lk`;
+  if (!url || url === 'auto') return own;
+  // An https page may not open ws:// or a bare IP (the browser blocks it as insecure), so use this site's /lk instead.
+  if (window.location.protocol === 'https:' && (/^(ws|http):\/\//i.test(url) || /^wss?:\/\/(\d{1,3}\.){3}\d{1,3}(:\d+)?/i.test(url))) return own;
+  return url;
 }

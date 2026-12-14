@@ -120,7 +120,7 @@ export default function ShopPanel({ mode, user, token, onProfile, onAscend }: {
         amount: order.amount,
         currency: order.currency,
         order_id: order.orderId,
-        name: 'Arise',
+        name: 'Bimzi',
         description: order.name,
         prefill: { name: user.displayName || user.username },
         theme: { color: '#d9b56a' },
@@ -187,7 +187,7 @@ export default function ShopPanel({ mode, user, token, onProfile, onAscend }: {
           </div>
           <div className={styles.ascendText}>
             <h3>{state.premium ? 'You have Ascended' : 'Ascend'}</h3>
-            <p>{state.premium ? `Your plan is active until ${until}.` : 'The premium plan for Arise. Stand out in every realm and keep the servers running.'}</p>
+            <p>{state.premium ? `Your plan is active until ${until}.` : 'The premium plan for Bimzi. Stand out in every realm and keep the servers running.'}</p>
           </div>
         </section>
         <section className={panel.card}>
@@ -208,7 +208,7 @@ export default function ShopPanel({ mode, user, token, onProfile, onAscend }: {
             </section>
           ))}
         </div>
-        {state.payments === 'off' && <p className={styles.walletHint}>Payments open soon. Until then, Ascend can be given by the Arise team.</p>}
+        {state.payments === 'off' && <p className={styles.walletHint}>Payments open soon. Until then, Ascend can be given by the Bimzi team.</p>}
         {error && <p className={styles.error}>{error}</p>}
         {notice && <p className={styles.notice}>{notice}</p>}
       </div>

@@ -1,0 +1,28 @@
+.mark { display: block; overflow: visible; }
+
+/* Opening build, about 2.4 s in total. Only stroke offsets and opacity animate. */
+.guides { fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 0.35; animation: guidesOut 0.5s ease 1.75s forwards; }
+.guides circle, .guides line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 0.9s cubic-bezier(0.6, 0, 0.3, 1) forwards; }
+.guides circle:nth-of-type(2) { animation-delay: 0.15s; }
+.guides circle:nth-of-type(3) { animation-delay: 0.25s; }
+.guides line { animation-duration: 0.7s; animation-delay: 0.1s; }
+.guides text { fill: rgba(255, 255, 255, 0.35); stroke: none; font: 4px/1 ui-monospace, monospace; opacity: 0; animation: fadeIn 0.3s ease 0.7s forwards; }
+
+.outline { fill: none; stroke: #fff; stroke-width: 0.7; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.6)); animation: fadeOut 0.4s ease 1.45s forwards; }
+.outline path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1s cubic-bezier(0.65, 0, 0.35, 1) 0.3s forwards; }
+.outline path:nth-child(2) { animation-delay: 0.5s; }
+.outline path:nth-child(3) { animation-delay: 0.75s; animation-duration: 0.6s; }
+
+.animate .fill { opacity: 0; animation: fillIn 0.7s ease 1.15s forwards; }
+.animate .fill path:last-child { animation: none; }
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes fadeIn { to { opacity: 1; } }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes guidesOut { to { opacity: 0; } }
+@keyframes fillIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .guides, .outline { display: none; }
+  .animate .fill { opacity: 1; animation: none; }
+}

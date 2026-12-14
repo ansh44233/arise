@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Arise sound effects, made live with Web Audio: no files to download, no licences.
+ * Bimzi sound effects, made live with Web Audio: no files to download, no licences.
  * Bell and marimba tones (FM synthesis) through a small generated reverb, tuned to D major
  * so every sound fits with the others. Volume and per-sound switches live in localStorage.
  */

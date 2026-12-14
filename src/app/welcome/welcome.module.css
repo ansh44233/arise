@@ -125,7 +125,7 @@
   letter-spacing: 0.02em;
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9), 0 0 30px rgba(140, 170, 255, 0.35);
   opacity: 0;
-  animation: lineIn 1.6s ease forwards;
+  animation: lineIn 0.35s ease-out forwards;
 }
 
 .progress {
@@ -277,9 +277,16 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes lineIn {
-  from { opacity: 0; transform: translateY(10px); filter: blur(6px); }
-  to { opacity: 1; transform: none; filter: blur(0); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: none; }
 }
+.word { opacity: 0.32; transition: opacity 0.18s linear; }
+.wordOn { opacity: 1; transition: opacity 0.18s linear; }
+/* Light pulses per scene, done with opacity only so they cost nothing to animate. */
+.cinema::before, .cinema::after { will-change: transform; }
+.glow0 { background: radial-gradient(ellipse 75% 70% at 50% 45%, transparent 55%, rgba(3, 4, 14, 0.7) 100%), radial-gradient(30% 30% at 50% 18%, rgba(170, 200, 255, 0.22), transparent 70%); }
+.glow1 { background: radial-gradient(ellipse 75% 70% at 50% 45%, transparent 55%, rgba(3, 4, 14, 0.7) 100%), radial-gradient(45% 45% at 50% 38%, rgba(255, 255, 255, 0.25), transparent 70%); }
+.glow4 { background: radial-gradient(ellipse 75% 70% at 50% 45%, transparent 55%, rgba(3, 4, 14, 0.7) 100%), radial-gradient(60% 35% at 50% 10%, rgba(255, 170, 90, 0.18), transparent 70%); }
 
 @media (prefers-reduced-motion: reduce) {
   .line, .card, .gateTitle, .gateSub, .primary, .textButton, .chooseTitle, .chooseSub { animation-duration: 0.01s; animation-delay: 0s !important; }
@@ -338,14 +345,15 @@
   height: 100%;
   object-fit: cover;
   z-index: 0;
-  animation: fadeIn 1.4s ease both, kenBurns 16s ease-in-out infinite alternate, breatheLight 5s ease-in-out infinite;
+  animation: fadeIn 1.2s ease both, kenBurns 18s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 /* Three camera moves so consecutive scenes don't all move the same way. */
-.move0 { --from: scale(1.15) translate(2%, 1.5%); --to: scale(1.02) translate(-1%, 0); }
-.move1 { --from: scale(1.05) translate(-2%, 0); --to: scale(1.16) translate(1.5%, -1%); }
-.move2 { --from: scale(1.18) translate(0, -2%); --to: scale(1.04) translate(0, 1%); }
+.move0 { --from: scale(1.08) translate3d(1.5%, 1%, 0); --to: scale(1.01) translate3d(-1%, 0, 0); }
+.move1 { --from: scale(1.02) translate3d(-1.5%, 0, 0); --to: scale(1.09) translate3d(1%, -0.5%, 0); }
+.move2 { --from: scale(1.09) translate3d(0, -1.5%, 0); --to: scale(1.02) translate3d(0, 0.5%, 0); }
 @keyframes kenBurns { from { transform: var(--from, scale(1.12)); } to { transform: var(--to, scale(1)); } }
-@keyframes breatheLight { 0%, 100% { filter: brightness(1) saturate(1); } 50% { filter: brightness(1.12) saturate(1.15); } }
 @media (prefers-reduced-motion: reduce) { .sceneStill { animation: fadeIn 0.01s both; } }
 
 /* ── Depth: back layer (art) and front layer (particles) move in opposite directions ── */
@@ -354,17 +362,18 @@
   inset: -3%;
   pointer-events: none;
   will-change: transform;
+  contain: strict;
 }
 .depthBack { z-index: 0; transform: translate3d(calc(var(--px, 0) * -18px), calc(var(--py, 0) * -12px), 0); }
 .depthFront { z-index: 1; transform: translate3d(calc(var(--px, 0) * 26px), calc(var(--py, 0) * 18px), 0); }
 .depthBack .sceneStill { position: absolute; }
 .sceneLeaving {
-  animation: fadeOut 1.6s ease both, breatheLight 5s ease-in-out infinite;
+  animation: fadeOut 1.2s ease both;
   transform: var(--to, scale(1));
 }
 @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
 
-/* ── Cinematic frame: letterbox bars, vignette and film grain ── */
+/* ── Cinematic frame: letterbox bars and vignette ── */
 .cinema {
   position: fixed;
   inset: 0;
@@ -384,21 +393,9 @@
 .cinema::before { top: 0; transform-origin: top; }
 .cinema::after { bottom: 0; transform-origin: bottom; }
 @keyframes barsIn { from { transform: scaleY(0); } to { transform: scaleY(1); } }
-.grain {
-  position: absolute;
-  inset: -50%;
-  opacity: 0.07;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  animation: grainShift 0.6s steps(4) infinite;
-  mix-blend-mode: overlay;
-}
-@keyframes grainShift {
-  0% { transform: translate(0, 0); } 25% { transform: translate(-3%, 2%); }
-  50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); } 100% { transform: translate(1%, 3%); }
-}
 @media (max-width: 700px) { .cinema::before, .cinema::after { height: 4vh; } }
 @media (prefers-reduced-motion: reduce) {
   .depthBack, .depthFront { transform: none; }
-  .grain, .cinema::before, .cinema::after { animation: none; }
+  .cinema::before, .cinema::after { animation: none; }
   .sceneLeaving { display: none; }
 }

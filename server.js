@@ -416,6 +416,6 @@ app.prepare().then(() => {
   });
 
   server.listen(port, () => {
-    console.log(`🚀 Arise running on http://${hostname}:${port}`);
+    console.log(`🚀 Bimzi running on http://${hostname}:${port}`);
   });
 });

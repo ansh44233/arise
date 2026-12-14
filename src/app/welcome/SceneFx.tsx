@@ -23,12 +23,28 @@ export default function SceneFx({ scene }: { scene: number }) {
     const start = performance.now();
     const parts: P[] = [];
 
+    // Soft particles look the same at 1x, and 1x is several times cheaper on phones.
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       w = window.innerWidth; h = window.innerHeight;
-      canvas.width = w * dpr; canvas.height = h * dpr;
+      canvas.width = w; canvas.height = h;
       canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    // Glows are drawn once per colour into small sprites instead of blurring every particle every frame.
+    const sprites = new Map<string, HTMLCanvasElement>();
+    const sprite = (color: string) => {
+      let c = sprites.get(color);
+      if (c) return c;
+      c = document.createElement('canvas');
+      c.width = c.height = 32;
+      const g = c.getContext('2d')!;
+      const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.18, color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 32, 32);
+      sprites.set(color, c);
+      return c;
     };
     resize();
     window.addEventListener('resize', resize);
@@ -59,64 +75,44 @@ export default function SceneFx({ scene }: { scene: number }) {
       }
     };
 
+    let last = performance.now();
     const draw = (now: number) => {
       const t = (now - start) / 1000;
+      const k = Math.min(3, (now - last) / 16.67); // same speed at 60 Hz and 120 Hz
+      last = now;
       ctx.clearRect(0, 0, w, h);
 
-      // Scene-wide light pulses.
-      const pulse = 0.5 + 0.5 * Math.sin(t * 1.4);
-      const glow = (x: number, y: number, rad: number, color: string, a: number) => {
-        const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(0.01, rad));
-        g.addColorStop(0, color); g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2); ctx.globalAlpha = 1;
-      };
-      ctx.globalCompositeOperation = 'screen';
-      if (scene === 0) glow(w / 2, h * 0.2, Math.min(w, h) * 0.35, 'rgba(170,200,255,0.9)', 0.25 + pulse * 0.25);
-      if (scene === 1) glow(w / 2, h * 0.38, Math.min(w, h) * 0.5, 'rgba(255,255,255,0.95)', Math.max(0, 0.9 - t * 0.5) + pulse * 0.08);
-      if (scene === 4) glow(w / 2, h * 0.15, w * 0.6, 'rgba(255,170,90,0.7)', 0.12 + pulse * 0.12);
-
       if (!reduced) {
-        const rate = scene === 1 ? 1 : scene === 5 ? 2 : 3;
-        for (let i = 0; i < rate; i++) if (parts.length < 260) spawn(t);
+        const rate = scene === 1 ? 1 : scene === 5 ? 1 : 2;
+        for (let i = 0; i < rate; i++) if (parts.length < 120) spawn(t);
       }
 
+      ctx.globalCompositeOperation = 'lighter';
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
-        p.life++;
-        p.x += p.vx; p.y += p.vy;
-        if (scene === 1) { p.vx *= 0.985; p.vy *= 0.985; }
-        if (scene === 0 || scene === 3) p.x += Math.sin((p.life + i) / 30) * 0.3;
-        const fade = Math.sin(Math.min(1, p.life / p.max) * Math.PI);
+        p.life += k;
+        p.x += p.vx * k; p.y += p.vy * k;
+        if (scene === 1) { const d = Math.pow(0.985, k); p.vx *= d; p.vy *= d; }
+        if (scene === 0 || scene === 3) p.x += Math.sin((p.life + i) / 30) * 0.3 * k;
         if (p.life >= p.max) { parts.splice(i, 1); continue; }
+        const fade = Math.sin(Math.min(1, p.life / p.max) * Math.PI);
         ctx.globalAlpha = fade;
-        ctx.fillStyle = p.color; ctx.strokeStyle = p.color;
-        if (p.kind === 'dot') {
-          ctx.shadowColor = p.color; ctx.shadowBlur = 10;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (0.7 + 0.3 * Math.sin(p.life / 8)), 0, Math.PI * 2); ctx.fill();
-        } else if (p.kind === 'streak') {
-          ctx.shadowBlur = 0; ctx.lineWidth = p.size * 0.6;
+        if (p.kind === 'streak') {
+          ctx.strokeStyle = p.color; ctx.lineWidth = p.size * 0.6;
           ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 6, p.y - p.vy * 6); ctx.stroke();
         } else {
-          ctx.shadowColor = p.color; ctx.shadowBlur = 14;
-          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.life / 10);
-          ctx.beginPath(); ctx.moveTo(0, -p.size); ctx.lineTo(p.size * 0.45, 0); ctx.lineTo(0, p.size * 1.2); ctx.lineTo(-p.size * 0.45, 0); ctx.closePath(); ctx.fill();
-          ctx.restore();
+          const size = (p.kind === 'shard' ? p.size * 2.6 : p.size * 5) * (0.8 + 0.2 * Math.sin(p.life / 8));
+          ctx.drawImage(sprite(p.color), p.x - size / 2, p.y - size / 2, size, size);
         }
       }
-      ctx.shadowBlur = 0; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-
-      // Drifting fog in the lower half for the night scenes.
-      if (scene === 3 || scene === 5) {
-        for (let k = 0; k < 3; k++) {
-          const x = ((t * (12 + k * 6) + k * 400) % (w + 600)) - 300;
-          glow(x, h * (0.7 + k * 0.08), 300, 'rgba(160,175,220,0.5)', 0.18);
-        }
-      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       raf = requestAnimationFrame(draw);
     };
+    const onVisible = () => { cancelAnimationFrame(raf); if (!document.hidden) { last = performance.now(); raf = requestAnimationFrame(draw); } };
+    document.addEventListener('visibilitychange', onVisible);
     raf = requestAnimationFrame(draw);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', resize); };
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', onVisible); };
   }, [scene]);
 
-  return <canvas ref={ref} aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 1, pointerEvents: 'none' }} />;
+  return <canvas ref={ref} aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 1, pointerEvents: 'none', willChange: 'contents' }} />;
 }

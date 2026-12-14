@@ -24,6 +24,7 @@ import ProfileCard from '@/components/profile/ProfileCard';
 import ProfileEditor from '@/components/profile/ProfileEditor';
 import { hasSeenStory } from '@/lib/pendingClass';
 import OpeningScreen from '@/components/world/OpeningScreen';
+import BimziMark from '@/components/brand/BimziMark';
 import SettingsShell from '@/components/settings/SettingsShell';
 import ShopPanel from '@/components/settings/ShopPanel';
 import AccountPanel from '@/components/settings/AccountPanel';
@@ -111,7 +112,7 @@ const BADGE_MAP: Record<string, { label: string; color: string; bg: string }> = 
   EARLY_SUPPORTER:{ label: 'Early Supporter', color: '#5865f2', bg: 'rgba(88,101,242,0.15)' },
   NITRO:          { label: 'Nitro',           color: '#f47fff', bg: 'rgba(244,127,255,0.15)' },
   ACTIVE_DEV:     { label: 'Active Dev',      color: '#57f287', bg: 'rgba(87,242,135,0.15)' },
-  STAFF:          { label: 'Arise Staff',     color: '#eb459e', bg: 'rgba(235,69,158,0.15)' },
+  STAFF:          { label: 'Bimzi Staff',     color: '#eb459e', bg: 'rgba(235,69,158,0.15)' },
   HYPESQUAD:      { label: 'HypeSquad',       color: '#fee75c', bg: 'rgba(254,231,92,0.15)'  },
 };
 
@@ -133,6 +134,18 @@ let socket: Socket | null = null;
 /** CSS variables that tint the whole app in the player's class colour. */
 const nowMs = () => Date.now();
 
+/** Turns a voice connection error into something a person can act on. */
+async function voiceFailureText(err: Error | undefined): Promise<string> {
+  const msg = err?.message || '';
+  if (/signal connection|Failed to fetch|websocket/i.test(msg)) {
+    const health = await fetch('/api/voice/health').then(r => r.json()).catch(() => null);
+    if (health && health.ok === false) return 'The voice server is offline right now. Try again in a minute.';
+    return 'Could not reach the voice server. Check your internet, or try again in a moment.';
+  }
+  if (/could not establish pc connection|ice|peer/i.test(msg)) return 'Your network is blocking voice. Try another Wi-Fi or mobile data.';
+  return `Could not connect voice: ${msg || 'unknown error'}`;
+}
+
 function auraStyle(className?: string | null): React.CSSProperties {
   const cls = getClass(className);
   if (!cls) return {};
@@ -144,7 +157,10 @@ export default function AppPage() {
   const [isAppLoading, setIsAppLoading] = useState(true);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsAppLoading(false), 1700);
+    // The full opening plays once per browser session; reloads after that open straight away.
+    const seen = sessionStorage.getItem('bimzi.opened') === '1';
+    sessionStorage.setItem('bimzi.opened', '1');
+    const timer = setTimeout(() => setIsAppLoading(false), seen ? 0 : 2700);
     return () => clearTimeout(timer);
   }, []);
 
@@ -828,12 +844,46 @@ export default function AppPage() {
 
   useEffect(() => { if (token) { fetchServers(); fetchFriends(); fetchDmConversations(); } }, [token, fetchServers, fetchFriends, fetchDmConversations]);
 
+  /** Last known messages per channel, so switching channels is instant. */
+  const messageCacheRef = useRef(new Map<string, Message[]>());
+  const inflightRef = useRef(new Map<string, Promise<Message[] | null>>());
+  /** True when the next message list should jump to the bottom instead of scrolling smoothly. */
+  const jumpScrollRef = useRef(true);
+  const loadChannelMessages = useCallback((channelId: string): Promise<Message[] | null> => {
+    const running = inflightRef.current.get(channelId);
+    if (running) return running;
+    const p = fetch(`/api/channels/${channelId}/messages`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!Array.isArray(data)) return null;
+        messageCacheRef.current.set(channelId, data as Message[]);
+        return data as Message[];
+      })
+      .catch(() => null)
+      .finally(() => { inflightRef.current.delete(channelId); });
+    inflightRef.current.set(channelId, p);
+    return p;
+  }, [token]);
+  /** Warm the cache before a click: on hover, and for every text channel of the open realm. */
+  const prefetchChannel = useCallback((channelId: string) => {
+    if (!token || messageCacheRef.current.has(channelId)) return;
+    void loadChannelMessages(channelId);
+  }, [token, loadChannelMessages]);
+
+  // Keep the cache in step with what is on screen (new, edited and deleted messages).
+  useEffect(() => {
+    const id = activeChannelRef.current?.id;
+    if (id && activeChannelRef.current?.type === 'TEXT') messageCacheRef.current.set(id, messages);
+  }, [messages]);
+
   useEffect(() => {
     if (!activeServer || !token) return;
     fetch(`/api/servers/${activeServer.id}/channels`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(data => {
         if (!Array.isArray(data)) { setChannels([]); return; }
         setChannels(data);
+        // Prefetch a few channels in the background so the first clicks are instant.
+        setTimeout(() => { (data as Channel[]).filter(c => c.type === 'TEXT').slice(0, 8).forEach(c => prefetchChannel(c.id)); }, 300);
         setActiveChannel(cur => {
           if (cur && data.some((c: Channel) => c.id === cur.id)) return cur;
           return data.find((c: Channel) => c.type === 'TEXT') || null;
@@ -841,23 +891,26 @@ export default function AppPage() {
       })
       .catch(() => setChannels([]));
     fetchServerMembers(activeServer.id);
-  }, [activeServer, token, fetchServerMembers]);
+  }, [activeServer, token, fetchServerMembers, prefetchChannel]);
 
   useEffect(() => {
     activeChannelRef.current = activeChannel;
     if (!activeChannel || !token || activeChannel.type !== 'TEXT') return;
     const channelId = activeChannel.id;
-    setMessages([]);
+    // Show what we already have at once (like Discord), then refresh quietly in the background.
+    const cached = messageCacheRef.current.get(channelId);
+    jumpScrollRef.current = true;
+    setMessages(cached || []);
     setShowPins(false);
     setSearchResults(null);
     setEditingMsgId(null);
     setUnread(u => { if (!u[channelId]) return u; const n = { ...u }; delete n[channelId]; return n; });
-    fetch(`/api/channels/${channelId}/messages`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(data => {
-        const list: Message[] = Array.isArray(data) ? data : [];
-        setMessages(list);
-        setReactions(prev => ({ ...prev, ...reactionsFromMessages(list) }));
-      });
+    void loadChannelMessages(channelId).then(list => {
+      if (!list || activeChannelRef.current?.id !== channelId) return; // switched away meanwhile
+      jumpScrollRef.current = !cached;
+      setMessages(list);
+      setReactions(prev => ({ ...prev, ...reactionsFromMessages(list) }));
+    });
     // Stay in the room after leaving the channel so unread dots keep working.
     socket?.emit('join-channel', channelId);
   }, [activeChannel, token]);
@@ -874,10 +927,38 @@ export default function AppPage() {
     return () => { s.off('connect', joinAll); };
   }, [servers, token, user]);
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => {
+    // Opening a channel lands at the newest message at once; only new messages glide in.
+    messagesEndRef.current?.scrollIntoView({ behavior: jumpScrollRef.current ? 'auto' : 'smooth', block: 'end' });
+    jumpScrollRef.current = false;
+  }, [messages]);
   useEffect(() => { dmMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [dmMessages]);
 
   /* ─── Voice Channel ─────────────────────────────────────── */
+  /** Voice passes fetched on hover, so a click can connect without waiting for the server. */
+  const voiceTokenCacheRef = useRef(new Map<string, { at: number; promise: Promise<{ token: string; url?: string }> }>());
+  const pendingLeaveRef = useRef<Promise<unknown>>(Promise.resolve());
+  const getVoiceToken = (channelId: string, fresh = false): Promise<{ token: string; url?: string }> => {
+    const hit = voiceTokenCacheRef.current.get(channelId);
+    if (!fresh && hit && Date.now() - hit.at < 60_000) {
+      voiceTokenCacheRef.current.delete(channelId); // a pass is used once
+      return hit.promise;
+    }
+    const promise = fetch(`/api/voice/token?channelId=${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(data.error || 'Could not get a voice pass');
+        return data as { token: string; url?: string };
+      });
+    promise.catch(() => voiceTokenCacheRef.current.delete(channelId));
+    return promise;
+  };
+  const prefetchVoiceToken = (channelId: string) => {
+    if (voiceProvider !== 'livekit' || !token || activeVoiceChannelId === channelId) return;
+    const hit = voiceTokenCacheRef.current.get(channelId);
+    if (hit && Date.now() - hit.at < 60_000) return;
+    voiceTokenCacheRef.current.set(channelId, { at: Date.now(), promise: getVoiceToken(channelId, true) });
+  };
   const joinVoiceChannel = async (channel: Channel) => {
     if (!user || !socket) return;
     if (lkCallRef.current) {
@@ -891,27 +972,29 @@ export default function AppPage() {
     }
     if (activeVoiceChannelId) await leaveVoiceChannel();
     if (voiceProvider === 'livekit') {
+      // Optimistic: you are shown in the channel straight away while the voice link connects behind it.
+      const joinInfo = {
+        channelId: channel.id,
+        channelName: channel.name,
+        serverName: activeServer?.name || '',
+        userId: user.id,
+        username: user.username,
+        avatarUrl: user.avatarUrl,
+        sfu: true,
+      };
+      setActiveVoiceChannelId(channel.id);
+      setActiveChannel(channel);
+      setIsHome(false);
+      socket.emit('voice-join', joinInfo);
       try {
-        const res = await fetch(`/api/voice/token?channelId=${encodeURIComponent(channel.id)}`, { headers: { Authorization: `Bearer ${token}` } });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.token) throw new Error(data.error || 'Could not get a voice pass');
+        const data = await getVoiceToken(channel.id);
+        await pendingLeaveRef.current; // finish leaving the previous room first
         await lk.join({ url: resolveLivekitUrl(data.url || voiceProviderUrlRef.current), token: data.token, channelId: channel.id, inputDeviceId: selectedInputDevice || undefined });
-        setActiveVoiceChannelId(channel.id);
-        setActiveChannel(channel);
-        setIsHome(false);
-        socket.emit('voice-join', {
-          channelId: channel.id,
-          channelName: channel.name,
-          serverName: activeServer?.name || '',
-          userId: user.id,
-          username: user.username,
-          avatarUrl: user.avatarUrl,
-          sfu: true,
-        });
       } catch (err: unknown) {
         const error = err as Error;
-        if (error?.name === 'NotAllowedError') alert('🎤 Microphone access denied! Please allow microphone in your browser settings and try again.');
-        else alert('Could not join voice: ' + (error?.message || 'unknown error'));
+        socket.emit('voice-leave', { channelId: channel.id, channelName: channel.name, serverName: activeServer?.name || '' });
+        setActiveVoiceChannelId(cur => (cur === channel.id ? null : cur));
+        showToast(error?.name === 'NotAllowedError' ? 'Microphone is blocked. Allow it in the browser and try again.' : await voiceFailureText(error), true);
       }
       return;
     }
@@ -966,12 +1049,15 @@ export default function AppPage() {
       serverName: activeServer?.name || '',
     });
     if (voiceProvider === 'livekit') {
-      await lk.leave();
+      // The UI leaves at once; the voice link closes in the background.
       setActiveVoiceChannelId(null);
       setIsMuted(false);
       setIsDeafened(false);
       setIsScreenSharing(false);
       setIsCamOn(false);
+      const leaving = lk.leave().catch(() => undefined);
+      pendingLeaveRef.current = leaving;
+      await Promise.race([leaving, new Promise(r => setTimeout(r, 0))]);
       return;
     }
 
@@ -1176,7 +1262,7 @@ export default function AppPage() {
       playSound('callConnect');
     } catch (err) {
       const e = err as Error;
-      showToast(e?.name === 'NotAllowedError' ? 'Microphone is blocked. Allow it in the browser and try again.' : `Call failed: ${e?.message || 'unknown error'}`, true);
+      showToast(e?.name === 'NotAllowedError' ? 'Microphone is blocked. Allow it in the browser and try again.' : await voiceFailureText(e), true);
       if (lkCallRef.current?.callId) socket?.emit('call:end', { callId: lkCallRef.current.callId });
       await clearLkCall(null);
     }
@@ -1217,7 +1303,7 @@ export default function AppPage() {
       lkCallRef.current = call; setLkCall(call);
       startLoop('callIncoming');
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try { new Notification(`${call.peer.displayName || call.peer.username} is calling`, { body: 'Open Arise to answer.', tag: 'arise-call' }); } catch { /* not allowed */ }
+        try { new Notification(`${call.peer.displayName || call.peer.username} is calling`, { body: 'Open Bimzi to answer.', tag: 'arise-call' }); } catch { /* not allowed */ }
       }
     }) as (data: never) => void,
     'call:accepted': ((d: { callId: string }) => {
@@ -2500,7 +2586,7 @@ export default function AppPage() {
       <div className={styles.serverSidebar}>
         <div style={{ position: 'relative' }}>
           <button className={`${styles.homeBtn} ${isHome ? styles.homeBtnActive : ''}`} onClick={() => { setIsHome(true); setActiveServer(null); setActiveChannel(null); }} title="Direct Messages & Friends">
-            <img src="/logo.png" alt="Arise" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+            <span style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', background: '#05060c', borderRadius: 'inherit' }}><BimziMark size={30} /></span>
           </button>
           {pendingReceived.length > 0 && <span className={styles.railBadge}>{pendingReceived.length}</span>}
         </div>
@@ -2597,7 +2683,7 @@ export default function AppPage() {
                 {isServerOwner && <button className={styles.channelCategoryAdd} onClick={() => { setNewChannelType('TEXT'); setCreateChannelError(''); setShowCreateChannel(true); }} title="Create text channel" aria-label="Create text channel"><Plus size={15} /></button>}
               </div>
               {textChannels.map(ch => (
-                <div key={ch.id} className={`${styles.channelItem} ${activeChannel?.id === ch.id && !activeVoiceChannelId ? styles.channelItemActive : ''} ${unread[ch.id] && activeChannel?.id !== ch.id ? styles.channelItemUnread : ''}`} onClick={() => { setActiveChannel(ch); setMobileNavOpen(false); }}>
+                <div key={ch.id} className={`${styles.channelItem} ${activeChannel?.id === ch.id && !activeVoiceChannelId ? styles.channelItemActive : ''} ${unread[ch.id] && activeChannel?.id !== ch.id ? styles.channelItemUnread : ''}`} onPointerEnter={() => prefetchChannel(ch.id)} onPointerDown={() => prefetchChannel(ch.id)} onClick={() => { setActiveChannel(ch); setMobileNavOpen(false); }}>
                   <Hash size={16} className={styles.channelIcon} /> {ch.name}
                   {unread[ch.id]?.mention && activeChannel?.id !== ch.id && <span className={styles.mentionBadge}>{unread[ch.id].count}</span>}
                 </div>
@@ -2614,7 +2700,7 @@ export default function AppPage() {
                 }
                 return (
                   <div key={ch.id}>
-                    <div className={`${styles.channelItem} ${activeVoiceChannelId === ch.id ? styles.channelItemActive : ''}`} onClick={() => { joinVoiceChannel(ch); setMobileNavOpen(false); }}>
+                    <div className={`${styles.channelItem} ${activeVoiceChannelId === ch.id ? styles.channelItemActive : ''}`} onPointerEnter={() => prefetchVoiceToken(ch.id)} onPointerDown={() => prefetchVoiceToken(ch.id)} onClick={() => { joinVoiceChannel(ch); setMobileNavOpen(false); }}>
                       <Volume2 size={16} className={styles.channelIcon} />
                       <span style={{ flex: 1, fontWeight: 500 }}>{ch.name}</span>
                       {activeVoiceChannelId === ch.id && <span className={styles.voiceLiveTagSmall}>●</span>}
@@ -2798,7 +2884,7 @@ export default function AppPage() {
               {friendsTab === 'add' ? (
                 <div className={styles.addFriendSection}>
                   <h3 className={styles.addFriendTitle}>Add a friend</h3>
-                  <p className={styles.addFriendHint}>Type their exact Arise username (or their email). Yours is <strong>@{user.username}</strong>, share it so friends can add you.</p>
+                  <p className={styles.addFriendHint}>Type their exact Bimzi username (or their email). Yours is <strong>@{user.username}</strong>, share it so friends can add you.</p>
                   <form className={styles.addFriendInputGroup} onSubmit={e => { e.preventDefault(); sendFriendRequest(); }}>
                     <input className={styles.addFriendInput} placeholder="username" value={addFriendInput} onChange={e => { setAddFriendInput(e.target.value); setFriendStatusMsg(null); }} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="Username" />
                     <button type="submit" className="btn-primary" disabled={!addFriendInput.trim()}>Send request</button>
@@ -3143,7 +3229,7 @@ export default function AppPage() {
               { id: 'sounds', label: 'Sounds', icon: <Volume2 size={16} /> },
               { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
             ] },
-            { label: 'Arise', items: [
+            { label: 'Bimzi', items: [
               { id: 'download', label: 'Get the app', icon: <Download size={16} />, onClick: () => window.open('/download', '_blank') },
               { id: 'logout', label: 'Log out', icon: <LogOut size={16} />, danger: true, onClick: handleLogout },
             ] },

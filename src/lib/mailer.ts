@@ -25,7 +25,7 @@ function getTransport(): Transporter {
   return transporter;
 }
 
-const APP_NAME = process.env.APP_NAME || 'Arise';
+const APP_NAME = process.env.APP_NAME || 'Bimzi';
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
