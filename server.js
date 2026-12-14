@@ -50,24 +50,82 @@ app.prepare().then(() => {
     destroyUpgrade: false,
   });
 
-  // socket.id -> { userId, username, avatarUrl }
+  // socket.id -> { userId, username, avatarUrl }. One person may have several sockets (PC app, phone, browser tabs).
   const connectedUsers = new Map();
-  // userId -> socket.id
+  // userId -> the newest socket.id (used only to answer "is this person online").
   const userSocketMap = new Map();
+  const userRoom = (userId) => `user:${userId}`;
+  const isOnline = (userId) => { for (const u of connectedUsers.values()) if (u.userId === userId) return true; return false; };
 
-  // channelId -> Map<socket.id, { userId, username, avatarUrl, socketId }>
+  // Voice presence, per channel id and per person (not per socket), so a page reload or network blip does not
+  // make someone vanish from the channel: channelId -> Map<userId, { userId, username, avatarUrl, socketId, sockets:Set, leaveTimer }>
   const voiceChannelUsers = new Map();
+  const VOICE_GRACE_MS = 20000;
 
   function broadcastOnlineUsers() {
-    const onlineList = Array.from(connectedUsers.values());
-    io.emit('online-users-update', onlineList);
+    const seen = new Map();
+    for (const u of connectedUsers.values()) seen.set(u.userId, u);
+    io.emit('online-users-update', Array.from(seen.values()));
   }
 
-  function broadcastVoiceUsers(channelId) {
+  function voiceList(channelId) {
     const usersMap = voiceChannelUsers.get(channelId);
-    const users = usersMap ? Array.from(usersMap.values()) : [];
-    io.emit('voice-users-update', { channelId, users });
+    return usersMap ? Array.from(usersMap.values()).map(u => ({ userId: u.userId, username: u.username, avatarUrl: u.avatarUrl, socketId: u.socketId, channelId })) : [];
   }
+  function broadcastVoiceUsers(channelId) {
+    io.emit('voice-users-update', { channelId, users: voiceList(channelId) });
+  }
+  /** Removes a person from a voice channel and tells everyone (mesh peers get voice-peer-left for each socket). */
+  function dropVoiceUser(channelId, userId) {
+    const map = voiceChannelUsers.get(channelId);
+    const entry = map && map.get(userId);
+    if (!entry) return;
+    if (entry.leaveTimer) clearTimeout(entry.leaveTimer);
+    map.delete(userId);
+    if (!map.size) voiceChannelUsers.delete(channelId);
+    for (const sid of entry.sockets) {
+      io.sockets.sockets.get(sid)?.leave(`voice:${channelId}`);
+      io.to(`voice:${channelId}`).emit('voice-peer-left', { socketId: sid });
+    }
+    broadcastVoiceUsers(channelId);
+  }
+
+  // Channel rooms carry new messages. Sockets join the rooms of every channel in their realms, after a membership check.
+  async function channelIdsFor(userId) {
+    try {
+      const rows = await db().channel.findMany({
+        where: { server: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] } },
+        select: { id: true },
+      });
+      return rows.map(r => r.id);
+    } catch (e) { console.error('channel rooms failed', e.message); return []; }
+  }
+  async function mayJoinChannel(userId, channelId) {
+    try {
+      const ch = await db().channel.findFirst({
+        where: { id: channelId, server: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] } },
+        select: { id: true },
+      });
+      return Boolean(ch);
+    } catch { return false; }
+  }
+
+  // API routes run in this same process; they push live updates through these helpers instead of trusting the
+  // sender's own socket (which may be reconnecting at that moment).
+  globalThis.__bimziRealtime = {
+    toChannel: (channelId, event, payload) => io.to(channelId).emit(event, payload),
+    toUser: (userId, event, payload) => io.to(userRoom(userId)).emit(event, payload),
+    isOnline: (userId) => isOnline(userId),
+    // Realm membership changed: move all of a person's sockets in or out of those channel rooms.
+    joinUserRooms: (userId, channelIds) => { if (channelIds.length) io.in(userRoom(userId)).socketsJoin(channelIds); },
+    leaveUserRooms: (userId, channelIds) => { if (channelIds.length) io.in(userRoom(userId)).socketsLeave(channelIds); },
+    joinChannel: async (channelId) => {
+      // A new channel: every connected member joins its room.
+      for (const s of io.sockets.sockets.values()) {
+        if (s.data.userId && await mayJoinChannel(s.data.userId, channelId)) s.join(channelId);
+      }
+    },
+  };
 
   // Sockets prove who they are with the same token as the HTTP API (sent in the handshake).
   io.use((socket, nextFn) => {
@@ -86,9 +144,8 @@ app.prepare().then(() => {
   const calls = new Map();
   const RING_MS = 45000;
   const emitToUser = (userId, event, payload) => {
-    const sid = userSocketMap.get(userId);
-    if (sid) io.to(sid).emit(event, payload);
-    return Boolean(sid);
+    io.to(userRoom(userId)).emit(event, payload);
+    return isOnline(userId);
   };
   const callOf = (userId) => { for (const c of calls.values()) if (c.from === userId || c.to === userId) return c; return null; };
   const finishCall = (call, event, payload) => {
@@ -99,8 +156,13 @@ app.prepare().then(() => {
   };
 
   io.on('connection', (socket) => {
-    console.log('✅ Connected:', socket.id);
     const me = () => socket.data.userId || null;
+    if (me()) {
+      socket.join(userRoom(me()));
+      channelIdsFor(me()).then(ids => { if (socket.connected && ids.length) socket.join(ids); });
+      // Who is in which voice channel right now.
+      for (const cId of voiceChannelUsers.keys()) socket.emit('voice-users-update', { channelId: cId, users: voiceList(cId) });
+    }
 
     socket.on('call:invite', async ({ toUserId, type, from } = {}) => {
       const uid = me();
@@ -108,7 +170,7 @@ app.prepare().then(() => {
       if (!(await canCall(uid, toUserId))) { socket.emit('call:failed', { reason: 'You can only call friends.' }); return; }
       if (callOf(uid)) { socket.emit('call:failed', { reason: 'You are already in a call.' }); return; }
       if (callOf(toUserId)) { socket.emit('call:failed', { reason: 'They are in another call.' }); return; }
-      if (!userSocketMap.get(toUserId)) { socket.emit('call:failed', { reason: 'They are offline right now.' }); return; }
+      if (!isOnline(toUserId)) { socket.emit('call:failed', { reason: 'They are offline right now.' }); return; }
       const call = { id: randomUUID(), from: uid, to: toUserId, type: type === 'video' ? 'video' : 'voice', state: 'ringing', timer: null };
       call.timer = setTimeout(() => { if (calls.get(call.id)?.state === 'ringing') finishCall(call, 'call:missed', {}); }, RING_MS);
       calls.set(call.id, call);
@@ -128,6 +190,8 @@ app.prepare().then(() => {
       if (call.timer) clearTimeout(call.timer);
       call.timer = null;
       emitToUser(call.from, 'call:accepted', { callId });
+      // Answered here: the callee's other devices stop ringing.
+      socket.to(userRoom(call.to)).emit('call:taken', { callId });
     });
 
     socket.on('call:decline', ({ callId } = {}) => {
@@ -147,39 +211,24 @@ app.prepare().then(() => {
       // Only the account this socket signed in as can go online (older clients without a token still work).
       if (socket.data.userId && socket.data.userId !== userData.userId) return;
 
-      // Single-session override: disconnect older session if same user connects in new tab/device
-      const existingSocketId = userSocketMap.get(userData.userId);
-      if (existingSocketId && existingSocketId !== socket.id) {
-        const oldSock = io.sockets.sockets.get(existingSocketId);
-        if (oldSock) {
-          oldSock.emit('session-override', { message: 'You have been logged in from another tab or device.' });
-          oldSock.disconnect(true);
-        }
-      }
-
-      connectedUsers.set(socket.id, { ...userData, socketId: socket.id });
+      // Several devices at once are fine (like Discord): PC app, phone and browser all stay signed in.
+      connectedUsers.set(socket.id, { userId: userData.userId, username: userData.username, avatarUrl: userData.avatarUrl, socketId: socket.id });
       userSocketMap.set(userData.userId, socket.id);
+      socket.join(userRoom(userData.userId));
       broadcastOnlineUsers();
-      // Sync current active voice channels for newly connected user
-      voiceChannelUsers.forEach((_, cId) => {
-        broadcastVoiceUsers(cId);
-      });
     });
 
     // ── TEXT CHANNEL ROOMS ────────────────────────────
-    socket.on('join-channel', (channelId) => {
-      socket.join(channelId);
+    socket.on('join-channel', async (channelId) => {
+      if (typeof channelId !== 'string' || socket.rooms.has(channelId)) return;
+      const uid = me();
+      if (uid && await mayJoinChannel(uid, channelId)) socket.join(channelId);
     });
 
-    socket.on('leave-channel', (channelId) => {
-      socket.leave(channelId);
-    });
+    socket.on('leave-channel', () => { /* rooms stay joined so unread badges keep working */ });
 
-    socket.on('send-message', ({ channelId, message }) => {
-      if (channelId && message) {
-        io.to(channelId).emit('new-message', message);
-      }
-    });
+    // Older clients still send this; new messages are now pushed by the API itself, so it is ignored.
+    socket.on('send-message', () => {});
 
     // Edits, deletes, reactions and pins, relayed to everyone viewing the channel.
     // The change itself was already saved (and permission-checked) by the HTTP API.
@@ -190,86 +239,55 @@ app.prepare().then(() => {
     });
 
     // ── DIRECT MESSAGES ───────────────────────────────
-    socket.on('send-dm', ({ conversationId, message, targetUserId }) => {
-      const targetSocketId = userSocketMap.get(targetUserId);
-      // Echo to sender too (so their own tab updates)
-      socket.emit('new-dm', { conversationId, message });
-      if (targetSocketId && targetSocketId !== socket.id) {
-        io.to(targetSocketId).emit('new-dm', { conversationId, message });
-      }
-    });
+    // DMs are pushed by the API to both people; kept for older clients only.
+    socket.on('send-dm', () => {});
 
     socket.on('profile-updated', ({ user }) => {
       socket.broadcast.emit('profile-updated', { user });
     });
 
     // ── VOICE CHANNEL (multi-user WebRTC mesh) ────────
-    socket.on('voice-join', ({ channelId, channelName, serverName, userId, username, avatarUrl, sfu }) => {
-      if (!userId) return;
-      const key = (serverName && channelName) ? `${serverName.toLowerCase()}:${channelName.toLowerCase()}` : channelId;
-      if (!key) return;
+    socket.on('voice-join', ({ channelId, userId, username, avatarUrl, sfu } = {}) => {
+      const uid = me() || userId;
+      if (!uid || typeof channelId !== 'string' || !channelId) return;
+      if (me() && userId && userId !== me()) return;
 
-      // Remove from any existing voice channel
-      voiceChannelUsers.forEach((map, cId) => {
-        if (map.has(socket.id)) {
-          map.delete(socket.id);
-          broadcastVoiceUsers(cId);
-          map.forEach((peer) => {
-            const peerSocket = io.sockets.sockets.get(peer.socketId);
-            if (peerSocket) peerSocket.emit('voice-peer-left', { socketId: socket.id });
-          });
-        }
-      });
-
-      if (!voiceChannelUsers.has(key)) {
-        voiceChannelUsers.set(key, new Map());
+      // One voice channel per person: leave any other one first.
+      for (const [cId, map] of voiceChannelUsers) {
+        if (cId !== channelId && map.has(uid)) dropVoiceUser(cId, uid);
       }
-      const channelMap = voiceChannelUsers.get(key);
+      if (!voiceChannelUsers.has(channelId)) voiceChannelUsers.set(channelId, new Map());
+      const map = voiceChannelUsers.get(channelId);
+      const existing = map.get(uid);
+      if (existing) {
+        if (existing.leaveTimer) { clearTimeout(existing.leaveTimer); existing.leaveTimer = null; }
+        existing.sockets.add(socket.id);
+        existing.socketId = socket.id;
+        if (username) existing.username = username;
+        if (avatarUrl !== undefined) existing.avatarUrl = avatarUrl;
+      } else {
+        map.set(uid, { userId: uid, username: username || 'Someone', avatarUrl: avatarUrl || null, socketId: socket.id, sockets: new Set([socket.id]), leaveTimer: null });
+      }
+      socket.join(`voice:${channelId}`);
+      socket.data.voiceChannelId = channelId;
 
-      // Add to channel map FIRST
-      channelMap.set(socket.id, { socketId: socket.id, userId, username, avatarUrl, channelId: key });
-      socket.join(`voice:${key}`);
-
-      // Tell existing peers about new joiner and vice-versa (mesh only; LiveKit (sfu) clients only need presence)
-      channelMap.forEach((peer) => {
-        if (!sfu && peer.socketId !== socket.id) {
-          const peerSock = io.sockets.sockets.get(peer.socketId);
-          if (peerSock) {
-            peerSock.emit('voice-new-peer', {
-              socketId: socket.id,
-              userId,
-              username,
-              avatarUrl,
-            });
-            socket.emit('voice-existing-peer', {
-              socketId: peer.socketId,
-              userId: peer.userId,
-              username: peer.username,
-              avatarUrl: peer.avatarUrl,
-            });
-          }
-        }
-      });
-
-      broadcastVoiceUsers(key);
+      // Old mesh mode only (LiveKit clients send sfu: true and need presence only).
+      if (!sfu) {
+        map.forEach((peer) => {
+          if (peer.userId === uid) return;
+          io.sockets.sockets.get(peer.socketId)?.emit('voice-new-peer', { socketId: socket.id, userId: uid, username, avatarUrl });
+          socket.emit('voice-existing-peer', { socketId: peer.socketId, userId: peer.userId, username: peer.username, avatarUrl: peer.avatarUrl });
+        });
+      }
+      broadcastVoiceUsers(channelId);
     });
 
     socket.on('voice-leave', (data) => {
       const channelId = typeof data === 'string' ? data : data?.channelId;
-      const channelName = data?.channelName;
-      const serverName = data?.serverName;
-      const key = (serverName && channelName) ? `${serverName.toLowerCase()}:${channelName.toLowerCase()}` : channelId;
-      if (!key) return;
-      const map = voiceChannelUsers.get(key);
-      if (map) {
-        map.delete(socket.id);
-        broadcastVoiceUsers(key);
-        map.forEach((peer) => {
-          const peerSock = io.sockets.sockets.get(peer.socketId);
-          if (peerSock) peerSock.emit('voice-peer-left', { socketId: socket.id });
-        });
-      }
-      socket.leave(`voice:${key}`);
+      const uid = me() || connectedUsers.get(socket.id)?.userId;
+      if (!uid || !channelId) return;
+      socket.data.voiceChannelId = null;
+      dropVoiceUser(channelId, uid);
     });
 
     // ── WebRTC SIGNALING (voice channel & screenshare) ─────
@@ -296,9 +314,8 @@ app.prepare().then(() => {
 
     // ── 1-on-1 DM CALL SIGNALING ──────────────────────
     socket.on('dm-call-offer', ({ targetUserId, offer, callerName, callType }) => {
-      const targetSocketId = userSocketMap.get(targetUserId);
-      if (targetSocketId) {
-        io.to(targetSocketId).emit('dm-incoming-call', {
+      if (targetUserId) {
+        io.to(userRoom(targetUserId)).emit('dm-incoming-call', {
           fromSocketId: socket.id,
           fromUserId: connectedUsers.get(socket.id)?.userId,
           fromUsername: callerName,
@@ -310,10 +327,7 @@ app.prepare().then(() => {
 
     socket.on('dm-call-answer', ({ toSocketId, toUserId, answer }) => {
       let targetSock = toSocketId ? io.sockets.sockets.get(toSocketId) : null;
-      if (!targetSock && toUserId) {
-        const altSocketId = userSocketMap.get(toUserId);
-        if (altSocketId) targetSock = io.sockets.sockets.get(altSocketId);
-      }
+      if (!targetSock && toUserId) targetSock = io.to(userRoom(toUserId));
       if (targetSock) {
         targetSock.emit('dm-call-answered', { answer, fromSocketId: socket.id });
       }
@@ -321,10 +335,7 @@ app.prepare().then(() => {
 
     socket.on('dm-call-ice', ({ toSocketId, toUserId, candidate }) => {
       let targetSock = toSocketId ? io.sockets.sockets.get(toSocketId) : null;
-      if (!targetSock && toUserId) {
-        const altSocketId = userSocketMap.get(toUserId);
-        if (altSocketId) targetSock = io.sockets.sockets.get(altSocketId);
-      }
+      if (!targetSock && toUserId) targetSock = io.to(userRoom(toUserId));
       if (targetSock) {
         targetSock.emit('dm-call-ice', { candidate, fromSocketId: socket.id });
       }
@@ -332,19 +343,13 @@ app.prepare().then(() => {
 
     socket.on('dm-call-reject', ({ toSocketId, toUserId }) => {
       let targetSock = toSocketId ? io.sockets.sockets.get(toSocketId) : null;
-      if (!targetSock && toUserId) {
-        const altSocketId = userSocketMap.get(toUserId);
-        if (altSocketId) targetSock = io.sockets.sockets.get(altSocketId);
-      }
+      if (!targetSock && toUserId) targetSock = io.to(userRoom(toUserId));
       if (targetSock) targetSock.emit('dm-call-rejected');
     });
 
     socket.on('dm-call-end', ({ toSocketId, toUserId }) => {
       let targetSock = toSocketId ? io.sockets.sockets.get(toSocketId) : null;
-      if (!targetSock && toUserId) {
-        const altSocketId = userSocketMap.get(toUserId);
-        if (altSocketId) targetSock = io.sockets.sockets.get(altSocketId);
-      }
+      if (!targetSock && toUserId) targetSock = io.to(userRoom(toUserId));
       if (targetSock) targetSock.emit('dm-call-ended');
     });
 
@@ -352,23 +357,16 @@ app.prepare().then(() => {
     // Tells a kicked, banned or timed-out member to refresh their realm list. The change itself was saved by the API;
     // this only prompts a refetch, so a fake event can do no harm.
     socket.on('realm-moderated', ({ targetUserId, serverId, action } = {}) => {
-      const targetSocketId = userSocketMap.get(targetUserId);
-      if (targetSocketId && typeof serverId === 'string') io.to(targetSocketId).emit('realm-moderated', { serverId, action: String(action || '') });
+      if (targetUserId && typeof serverId === 'string') io.to(userRoom(targetUserId)).emit('realm-moderated', { serverId, action: String(action || '') });
     });
 
     // ── FRIEND REQUEST REAL-TIME EVENTS ─────────────
     socket.on('send-friend-request', ({ targetUserId, friendship }) => {
-      const targetSocketId = userSocketMap.get(targetUserId);
-      if (targetSocketId) {
-        io.to(targetSocketId).emit('friend-request-received', { friendship });
-      }
+      if (targetUserId) io.to(userRoom(targetUserId)).emit('friend-request-received', { friendship });
     });
 
     socket.on('friend-request-action', ({ targetUserId, action }) => {
-      const targetSocketId = userSocketMap.get(targetUserId);
-      if (targetSocketId) {
-        io.to(targetSocketId).emit('friend-request-updated', { action });
-      }
+      if (targetUserId) io.to(userRoom(targetUserId)).emit('friend-request-updated', { action });
     });
 
     // ── SCREENSHARE ───────────────────────────────────
@@ -392,32 +390,32 @@ app.prepare().then(() => {
 
     // ── DISCONNECT ────────────────────────────────────
     socket.on('disconnect', () => {
-      console.log('❌ Disconnected:', socket.id);
       const userData = connectedUsers.get(socket.id);
-
-      if (userData) {
-        if (userSocketMap.get(userData.userId) === socket.id) userSocketMap.delete(userData.userId);
-        // A short network blip should not hang up: give the socket 15 seconds to come back.
-        const uid = userData.userId;
+      connectedUsers.delete(socket.id);
+      const uid = (userData && userData.userId) || me();
+      if (uid) {
+        if (userSocketMap.get(uid) === socket.id) {
+          userSocketMap.delete(uid);
+          for (const u of connectedUsers.values()) if (u.userId === uid) userSocketMap.set(uid, u.socketId);
+        }
+        // A short network blip should not hang up: give the person 15 seconds to come back.
         setTimeout(() => {
           const call = callOf(uid);
-          if (call && !userSocketMap.get(uid)) finishCall(call, call.state === 'ringing' ? 'call:cancelled' : 'call:ended', { by: uid, reason: 'disconnected' });
+          if (call && !isOnline(uid)) finishCall(call, call.state === 'ringing' ? 'call:cancelled' : 'call:ended', { by: uid, reason: 'disconnected' });
         }, 15000);
-      }
-      connectedUsers.delete(socket.id);
-
-      // Clean voice channels
-      voiceChannelUsers.forEach((map, cId) => {
-        if (map.has(socket.id)) {
-          map.delete(socket.id);
-          broadcastVoiceUsers(cId);
-          map.forEach((peer) => {
-            const peerSock = io.sockets.sockets.get(peer.socketId);
-            if (peerSock) peerSock.emit('voice-peer-left', { socketId: socket.id });
-          });
+        // Voice: keep the person listed for a short while; a reconnecting app re-announces itself and cancels this.
+        for (const [cId, map] of voiceChannelUsers) {
+          const entry = map.get(uid);
+          if (!entry || !entry.sockets.has(socket.id)) continue;
+          entry.sockets.delete(socket.id);
+          io.to(`voice:${cId}`).emit('voice-peer-left', { socketId: socket.id });
+          if (entry.sockets.size === 0 && !entry.leaveTimer) {
+            entry.leaveTimer = setTimeout(() => { entry.leaveTimer = null; if (entry.sockets.size === 0) dropVoiceUser(cId, uid); }, VOICE_GRACE_MS);
+          } else if (entry.sockets.size) {
+            entry.socketId = [...entry.sockets].pop();
+          }
         }
-      });
-
+      }
       broadcastOnlineUsers();
     });
   });

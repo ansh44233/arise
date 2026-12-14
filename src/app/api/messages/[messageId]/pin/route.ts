@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { getChannelAccess } from '@/lib/channelAccess';
+import { emitToChannel } from '@/lib/realtime';
 
 const MAX_PINS = 50;
 
@@ -19,5 +20,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ message
     if (count >= MAX_PINS) return NextResponse.json({ error: `A channel can have at most ${MAX_PINS} pins` }, { status: 400 });
   }
   const updated = await prisma.message.update({ where: { id: messageId }, data: { pinned: !msg.pinned }, select: { id: true, pinned: true, channelId: true } });
+  emitToChannel(updated.channelId, 'channel-event', { channelId: updated.channelId, type: 'pin-updated', payload: { id: updated.id, pinned: updated.pinned } });
   return NextResponse.json(updated);
 }

@@ -102,7 +102,6 @@ export default function ThreadPanel({ channelId, parentId, token, socket, me, on
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.error || 'Could not send.'); return; }
       setReplies(prev => prev.some(x => x.id === data.id) ? prev : [...prev, data]);
-      socket?.emit('send-message', { channelId, message: data });
       setDraft('');
     } finally {
       setBusy(false);

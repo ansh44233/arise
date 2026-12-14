@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { getServerAccess } from '@/lib/serverAccess';
 import { cleanTimeout } from '@/lib/chatRules';
+import { emitToUser, setRealmRooms } from '@/lib/realtime';
 
 type Ctx = { params: Promise<{ serverId: string }> };
 
@@ -63,10 +64,13 @@ export async function POST(req: Request, { params }: Ctx) {
       return NextResponse.json({ error: 'Only the realm owner can moderate admins.' }, { status: 403 });
     }
 
+    const realmChannels = async () => (await prisma.channel.findMany({ where: { serverId: r.serverId }, select: { id: true } })).map(c => c.id);
     switch (action) {
       case 'kick':
         if (!target) return NextResponse.json({ error: 'That user is not in this realm.' }, { status: 404 });
         await prisma.serverMember.delete({ where: { serverId_userId: { serverId: r.serverId, userId } } });
+        setRealmRooms(userId, await realmChannels(), false);
+        emitToUser(userId, 'realm-moderated', { serverId: r.serverId, action: 'kick' });
         return NextResponse.json({ success: true });
       case 'ban':
         await prisma.$transaction([
@@ -77,6 +81,8 @@ export async function POST(req: Request, { params }: Ctx) {
             update: { reason, byId: r.auth.userId },
           }),
         ]);
+        setRealmRooms(userId, await realmChannels(), false);
+        emitToUser(userId, 'realm-moderated', { serverId: r.serverId, action: 'ban' });
         return NextResponse.json({ success: true });
       case 'unban':
         await prisma.serverBan.deleteMany({ where: { serverId: r.serverId, userId } });
@@ -87,6 +93,7 @@ export async function POST(req: Request, { params }: Ctx) {
         if (!target) return NextResponse.json({ error: 'That user is not in this realm.' }, { status: 404 });
         const until = new Date(Date.now() + minutes * 60_000);
         await prisma.serverMember.update({ where: { serverId_userId: { serverId: r.serverId, userId } }, data: { timeoutUntil: until } });
+        emitToUser(userId, 'realm-moderated', { serverId: r.serverId, action: 'timeout' });
         return NextResponse.json({ success: true, timeoutUntil: until });
       }
       case 'untimeout':

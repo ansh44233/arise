@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { setRealmRooms } from '@/lib/realtime';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { cleanServerName, newInviteCode } from '@/lib/serverAccess';
@@ -14,6 +15,16 @@ export async function GET(req: Request) {
       include: { channels: { orderBy: { createdAt: 'asc' } } },
       orderBy: { createdAt: 'asc' },
     });
+    // Older realms were made before invite links existed: give them one so "Invite" always works.
+    for (const srv of servers) {
+      if (srv.inviteCode) continue;
+      for (let i = 0; i < 3 && !srv.inviteCode; i++) {
+        const code = newInviteCode();
+        const done = await prisma.server.updateMany({ where: { id: srv.id, inviteCode: null }, data: { inviteCode: code } }).catch(() => ({ count: 0 }));
+        if (done.count) srv.inviteCode = code;
+        else srv.inviteCode = (await prisma.server.findUnique({ where: { id: srv.id }, select: { inviteCode: true } }))?.inviteCode ?? null;
+      }
+    }
     return NextResponse.json(servers);
   } catch (error) {
     console.error('Fetch servers error:', error);
@@ -46,6 +57,7 @@ export async function POST(req: Request) {
       },
       include: { channels: { orderBy: { createdAt: 'asc' } } },
     });
+    setRealmRooms(auth.userId, server.channels.map(c => c.id), true);
     return NextResponse.json(server);
   } catch (error) {
     console.error('Create server error:', error);

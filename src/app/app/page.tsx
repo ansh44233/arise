@@ -15,6 +15,9 @@ import styles from './app.module.css';
 import ClassTag, { classNameColor } from '@/components/world/ClassTag';
 import MessageContent from '@/components/chat/MessageContent';
 import Attachment from '@/components/chat/Attachment';
+import MessageRow, { type RowActions } from '@/components/chat/MessageRow';
+import { acceptInvite, OPEN_REALM_KEY, PENDING_INVITE_KEY } from '@/components/invite/InviteCard';
+import { inviteCodeFrom } from '@/lib/invite';
 import ThreadPanel from '@/components/chat/ThreadPanel';
 import ModerationTools from '@/components/chat/ModerationTools';
 import RealmModeration from '@/components/chat/RealmModeration';
@@ -68,12 +71,13 @@ interface Channel { id: string; name: string; type: string; topic?: string | nul
 interface ReplyRef { id: string; content: string; fileUrl?: string | null; user: { id: string; username: string; displayName?: string | null } }
 interface RealmAccess { isOwner: boolean; canManageChannels: boolean; canManageServer: boolean; canModerate: boolean; }
 interface ReactionSummary { emoji: string; userIds: string[]; }
-interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; replyTo?: ReplyRef | null; threadParentId?: string | null; threadCount?: number; user: { id: string; username: string; displayName?: string | null; avatarUrl?: string; className?: string | null; xp?: number | null }; }
+interface Message { id: string; content: string; fileUrl?: string; createdAt: string; channelId?: string; editedAt?: string | null; pinned?: boolean; reactions?: ReactionSummary[]; replyTo?: ReplyRef | null; threadParentId?: string | null; threadCount?: number; pending?: boolean; failed?: string | null; user: { id: string; username: string; displayName?: string | null; avatarUrl?: string; className?: string | null; xp?: number | null }; }
 
 const reactionRecord = (list?: ReactionSummary[]) => Object.fromEntries((list || []).map(r => [r.emoji, r.userIds]));
 const reactionsFromMessages = (list: Message[]) => Object.fromEntries(list.filter(m => m.reactions).map(m => [m.id, reactionRecord(m.reactions)]));
-interface DirectMessage { id: string; content: string; fileUrl?: string | null; senderId: string; createdAt: string; sender: User; }
+interface DirectMessage { id: string; content: string; fileUrl?: string | null; senderId: string; createdAt: string; sender: User; pending?: boolean; failed?: string | null; }
 interface OnlineUser { userId: string; username: string; }
+interface DmConversationSummary { id: string; userOneId: string; userTwoId: string; messages?: { createdAt: string }[] }
 interface RemoteVoicePeer { socketId: string; userId: string; username: string; avatarUrl?: string; stream?: MediaStream; }
 interface ServerRole { id: string; name: string; color: string; permissions: string; }
 
@@ -145,6 +149,18 @@ const nowMs = () => Date.now();
 
 /** While the tab is hidden: a desktop notification (if allowed) and an unread count in the tab title. */
 let hiddenUnread = 0;
+/**
+ * The fetched list wins, but keep live messages that arrived after the fetch began
+ * (or while it was retrying), so nothing that was just sent disappears.
+ */
+function mergeLive<T extends { id: string; createdAt: string }>(fetched: T[], shown: T[], live: Set<string>): T[] {
+  if (!shown.length || !live.size) return fetched;
+  const have = new Set(fetched.map(m => m.id));
+  const last = fetched.length ? new Date(fetched[fetched.length - 1].createdAt).getTime() : 0;
+  const extra = shown.filter(m => live.has(m.id) && !have.has(m.id) && new Date(m.createdAt).getTime() >= last);
+  return extra.length ? [...fetched, ...extra] : fetched;
+}
+
 function notifyDesktop(title: string, body: string) {
   if (typeof document === 'undefined' || !document.hidden) return;
   hiddenUnread += 1;
@@ -168,7 +184,10 @@ async function voiceFailureText(err: Error | undefined): Promise<string> {
     if (health && health.ok === false) return 'The voice server is offline right now. Try again in a minute.';
     return 'Could not reach the voice server. Check your internet, or try again in a moment.';
   }
-  if (/could not establish pc connection|ice|peer/i.test(msg)) return 'Your network is blocking voice. Try another Wi-Fi or mobile data.';
+  console.warn('[voice] connect failed:', msg);
+  // The signal link worked but audio could not flow: the voice server's media ports (UDP) or TURN relay are not reachable.
+  if (/could not establish pc connection|ice|peer/i.test(msg)) return 'Voice reached the server but audio could not connect. The server needs its voice ports open (UDP 50000-50100, TCP 7881) or TURN.';
+  if (/not configured/i.test(msg)) return 'Voice is not set up on the server yet.';
   return `Could not connect voice: ${msg || 'unknown error'}`;
 }
 
@@ -181,14 +200,26 @@ function auraStyle(className?: string | null): React.CSSProperties {
 export default function AppPage() {
   const router = useRouter();
   const [isAppLoading, setIsAppLoading] = useState(true);
+  /** Set once realms, friends, DMs and the first messages are in memory. */
+  const [bootDone, setBootDone] = useState(false);
+  const bootDoneRef = useRef(false);
+  const bootFinishRef = useRef<() => void>(() => {});
 
+  // Like Discord's splash: the opening plays on every load and app start, and hides the loading.
+  // It ends when both the animation has had its moment and everything is fetched (at most 7 s).
   useEffect(() => {
-    // The full opening plays once per browser session; reloads after that open straight away.
-    const seen = sessionStorage.getItem('bimzi.opened') === '1';
-    sessionStorage.setItem('bimzi.opened', '1');
-    const timer = setTimeout(() => setIsAppLoading(false), seen ? 0 : 2700);
-    return () => clearTimeout(timer);
+    let animDone = false;
+    const finish = () => { if (animDone) setIsAppLoading(false); };
+    const anim = setTimeout(() => { animDone = true; if (bootDoneRef.current) finish(); }, 2200);
+    const cap = setTimeout(() => setIsAppLoading(false), 7000);
+    bootFinishRef.current = finish;
+    return () => { clearTimeout(anim); clearTimeout(cap); };
   }, []);
+  useEffect(() => {
+    if (!bootDone) return;
+    bootDoneRef.current = true;
+    bootFinishRef.current();
+  }, [bootDone]);
 
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState('');
@@ -214,11 +245,16 @@ export default function AppPage() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const activeChannelRef = useRef<Channel | null>(null);
+  /** Ids of messages that arrived over the socket, kept when a slower fetch lands. */
+  const liveIdsRef = useRef(new Set<string>());
   const activeServerIdRef = useRef<string | null>(null);
-  const fetchServersRef = useRef<() => Promise<void>>(async () => {});
+  const fetchServersRef = useRef<() => Promise<unknown>>(async () => {});
   const [unread, setUnread] = useState<Record<string, { count: number; mention: boolean }>>({});
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const editDraftRef = useRef('');
+  /** Text the edit box starts with; the live draft stays in editDraftRef so typing does not re-render. */
+  const [editSeed, setEditSeed] = useState('');
+  const rowActionsRef = useRef<RowActions>(null as unknown as RowActions);
   const [showPins, setShowPins] = useState(false);
   const [pins, setPins] = useState<Message[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -237,6 +273,10 @@ export default function AppPage() {
   const [pendingReceived, setPendingReceived] = useState<Friendship[]>([]);
   const [pendingSent, setPendingSent] = useState<Friendship[]>([]);
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const notificationsRef = useRef(true);
+  useEffect(() => { notificationsRef.current = notificationsEnabled; }, [notificationsEnabled]);
+  /** Which channel failed to load, so the chat can offer Retry instead of sitting empty. */
+  const [msgLoadError, setMsgLoadError] = useState<string | null>(null);
 
   // Voice & Video device settings & mic test
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -269,7 +309,7 @@ export default function AppPage() {
       const res = await fetch('/api/dms', { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setDmConversations(data);
+        if (Array.isArray(data)) { setDmConversations(data); return data as DmConversationSummary[]; }
       }
     } catch {}
   }, [token]);
@@ -279,6 +319,9 @@ export default function AppPage() {
 
   // Voice channel state
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState<string | null>(null);
+  /** Latest voice channel and user for socket handlers, which live as long as the connection. */
+  const voiceChannelRef = useRef<string | null>(null);
+  useEffect(() => { voiceChannelRef.current = activeVoiceChannelId; }, [activeVoiceChannelId]);
   const [voiceChannelUsersMap, setVoiceChannelUsersMap] = useState<Record<string, { userId: string; username: string; avatarUrl?: string; socketId?: string }[]>>({});
   const [remoteVoicePeers, setRemoteVoicePeers] = useState<Map<string, RemoteVoicePeer>>(new Map());
   const [speakingUsers, setSpeakingUsers] = useState<Set<string>>(new Set()); // socketIds
@@ -291,6 +334,12 @@ export default function AppPage() {
 
   // LiveKit (SFU) voice: used when the server has LIVEKIT_* set, otherwise the peer-to-peer mesh below is used.
   const [voiceProvider, setVoiceProvider] = useState<'mesh' | 'livekit'>('mesh');
+  const voiceProviderRef = useRef<'mesh' | 'livekit'>('mesh');
+  useEffect(() => { voiceProviderRef.current = voiceProvider; }, [voiceProvider]);
+  const userRef = useRef<User | null>(null);
+  useEffect(() => { userRef.current = user; }, [user]);
+  /** Runs after the socket reconnects: refetch the open channel so nothing sent meanwhile is missed. */
+  const resyncRef = useRef<() => void>(() => {});
   const voiceProviderUrlRef = useRef('');
   // 1:1 calls over LiveKit (ringing goes through the socket server)
   const [lkCall, setLkCall] = useState<LkCall | null>(null);
@@ -298,10 +347,12 @@ export default function AppPage() {
   const lkCallRef = useRef<LkCall | null>(null);
   useEffect(() => { lkCallRef.current = lkCall; }, [lkCall]);
   const callEventsRef = useRef<Record<string, (data: never) => void>>({});
-  const lkLeaveHandlerRef = useRef<() => void>(() => {});
+  const lkLeaveHandlerRef = useRef<(reason: string) => void>(() => {});
+  /** Automatic reconnects since voice last worked; capped so a dead server does not loop forever. */
+  const lkRejoinRef = useRef(0);
   const lk = useLiveKitVoice({
     onLocalState: (st) => { setIsMuted(!st.micOn); setIsDeafened(st.deafened); setIsScreenSharing(st.screenOn); setIsCamOn(st.cameraOn); },
-    onDisconnected: () => lkLeaveHandlerRef.current(),
+    onDisconnected: (reason) => lkLeaveHandlerRef.current(reason),
   });
   const lkActive = voiceProvider === 'livekit' && lk.status !== 'idle';
   const lkSpeaking = new Set(lk.participants.filter(p => p.isSpeaking && !p.micMuted).map(p => p.identity));
@@ -611,20 +662,29 @@ export default function AppPage() {
   /* ─── Socket + WebRTC events ─────────────────────────────── */
   useEffect(() => {
     if (!token || !user) return;
-    socket = io(window.location.origin, { transports: ['websocket', 'polling'], auth: { token } });
-    
-    socket.on('connect', () => {
-      socket?.emit('user-online', { userId: user.id, username: user.username, avatarUrl: user.avatarUrl });
-      if (activeVoiceChannelId) {
-        socket?.emit('voice-join', { channelId: activeVoiceChannelId, userId: user.id, username: user.username, avatarUrl: user.avatarUrl });
-      }
+    // One connection for the whole session: it lives as long as the login, not as long as a
+    // profile object, so saving a profile or switching channels never drops voice or chat.
+    socket = io(window.location.origin, {
+      transports: ['websocket', 'polling'],
+      auth: { token },
+      reconnection: true,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 4000,
     });
+    let connectedBefore = false;
 
-    socket.on('session-override', (data: { message: string }) => {
-      alert('🔒 ' + (data.message || 'You have been logged in from another tab or device.'));
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      router.push('/login');
+    socket.on('connect', () => {
+      const me = userRef.current || user;
+      socket?.emit('user-online', { userId: me.id, username: me.username, avatarUrl: me.avatarUrl });
+      // The server keeps my voice seat for a short grace period; this claims it again after a blip.
+      const vc = voiceChannelRef.current;
+      if (vc && !vc.startsWith('dm_')) {
+        socket?.emit('voice-join', { channelId: vc, userId: me.id, username: me.username, avatarUrl: me.avatarUrl, sfu: voiceProviderRef.current === 'livekit', rejoin: true });
+      }
+      const ch = activeChannelRef.current;
+      if (ch) socket?.emit('join-channel', ch.id);
+      if (connectedBefore) resyncRef.current();
+      connectedBefore = true;
     });
 
     socket.on('online-users-update', (list: OnlineUser[]) => setOnlineUsers(list));
@@ -657,17 +717,19 @@ export default function AppPage() {
         // Thread replies live in the thread panel; the channel only shows the reply count.
         const pid = message.threadParentId;
         if (inView && openThreadRef.current !== pid) setMessages(prev => prev.map(m => m.id === pid ? { ...m, threadCount: (m.threadCount || 0) + 1 } : m));
-        if (msgUserId !== user.id && notificationsEnabled && isMention) playSound('mention');
+        if (msgUserId !== user.id && notificationsRef.current && isMention) playSound('mention');
         return;
       }
       if (inView) {
+        liveIdsRef.current.add(message.id);
+        if (liveIdsRef.current.size > 500) liveIdsRef.current = new Set([...liveIdsRef.current].slice(-200));
         setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
         setReactions(prev => ({ ...prev, ...reactionsFromMessages([message]) }));
       } else if (msgUserId !== user.id && message.channelId) {
         const cid = message.channelId;
         setUnread(u => ({ ...u, [cid]: { count: (u[cid]?.count || 0) + 1, mention: Boolean(u[cid]?.mention) || isMention } }));
       }
-      if (msgUserId !== user.id && notificationsEnabled && (inView || isMention)) {
+      if (msgUserId !== user.id && notificationsRef.current && (inView || isMention)) {
         playSound(isMention ? 'mention' : 'message');
       }
     });
@@ -701,7 +763,7 @@ export default function AppPage() {
         }
         return cur;
       });
-      if (user && data.message.senderId !== user.id && notificationsEnabled) {
+      if (user && data.message.senderId !== user.id && notificationsRef.current) {
         playSound('dm');
       }
       if (user && data.message.senderId !== user.id) {
@@ -852,13 +914,13 @@ export default function AppPage() {
     socket.on('dm-call-ended', () => { stopRingtone(); endCall(); });
 
     // 1:1 calls over LiveKit; handlers live in a ref so they always see the latest state.
-    for (const ev of ['call:ringing', 'call:incoming', 'call:accepted', 'call:declined', 'call:cancelled', 'call:ended', 'call:missed', 'call:failed']) {
+    for (const ev of ['call:ringing', 'call:incoming', 'call:accepted', 'call:declined', 'call:cancelled', 'call:ended', 'call:missed', 'call:failed', 'call:taken']) {
       socket.on(ev, (data: unknown) => callEventsRef.current[ev]?.(data as never));
     }
 
     return () => { socket?.disconnect(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, user]);
+  }, [token, user?.id]);
 
 
   /* ─── Data fetching ─────────────────────────────────────── */
@@ -871,7 +933,11 @@ export default function AppPage() {
       router.push('/login');
       return;
     }
-    if (res.ok) setServers(await res.json());
+    if (res.ok) {
+      const list = await res.json();
+      setServers(list);
+      return list as Server[];
+    }
   }, [token, router]);
 
   useEffect(() => { activeServerIdRef.current = activeServer?.id ?? null; }, [activeServer]);
@@ -927,7 +993,6 @@ export default function AppPage() {
     } catch { /* ignore */ }
   }, [token]);
 
-  useEffect(() => { if (token) { fetchServers(); fetchFriends(); fetchDmConversations(); } }, [token, fetchServers, fetchFriends, fetchDmConversations]);
 
   /** Last known messages per channel, so switching channels is instant. */
   const messageCacheRef = useRef(new Map<string, Message[]>());
@@ -937,18 +1002,98 @@ export default function AppPage() {
   const loadChannelMessages = useCallback((channelId: string): Promise<Message[] | null> => {
     const running = inflightRef.current.get(channelId);
     if (running) return running;
-    const p = fetch(`/api/channels/${channelId}/messages`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (!Array.isArray(data)) return null;
-        messageCacheRef.current.set(channelId, data as Message[]);
-        return data as Message[];
-      })
-      .catch(() => null)
-      .finally(() => { inflightRef.current.delete(channelId); });
+    // Up to three tries: a flaky mobile network or a restarting server should not leave an empty channel.
+    const attempt = async (): Promise<Message[] | null> => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          const r = await fetch(`/api/channels/${channelId}/messages`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+          if (r.status === 401 || r.status === 403 || r.status === 404) return null; // retrying will not help
+          if (r.ok) {
+            const data = await r.json();
+            if (Array.isArray(data)) {
+              messageCacheRef.current.set(channelId, data as Message[]);
+              return data as Message[];
+            }
+          }
+        } catch { /* network error: try again */ }
+        await new Promise(res => setTimeout(res, 400 * 3 ** i));
+      }
+      return null;
+    };
+    const p = attempt().finally(() => { inflightRef.current.delete(channelId); });
     inflightRef.current.set(channelId, p);
     return p;
   }, [token]);
+  /** Last known DM conversation per person, so opening a DM is instant. */
+  const dmCacheRef = useRef(new Map<string, { id: string; messages: DirectMessage[] }>());
+  const openDmRef = useRef<string | null>(null);
+  const loadDm = useCallback(async (targetUserId: string): Promise<{ id: string; messages: DirectMessage[] } | null> => {
+    for (let i = 0; i < 2; i++) {
+      try {
+        const res = await fetch(`/api/dms?targetUserId=${encodeURIComponent(targetUserId)}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+        if (res.ok) {
+          const c = await res.json();
+          const entry = { id: c.id as string, messages: (c.messages || []) as DirectMessage[] };
+          dmCacheRef.current.set(targetUserId, entry);
+          return entry;
+        }
+        if (res.status < 500) return null;
+      } catch { /* retry once */ }
+      await new Promise(r => setTimeout(r, 600));
+    }
+    return null;
+  }, [token]);
+  // Start-up: everything the first screens need is fetched while the opening plays, so nothing pops in after it.
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    (async () => {
+      const [srvs, , convs] = await Promise.all([fetchServers(), fetchFriends(), fetchDmConversations()]);
+      if (!alive) return;
+      const warm: Promise<unknown>[] = [];
+      // The realm I was in last time opens again, with its channels' messages ready.
+      const lastId = localStorage.getItem('bimzi.lastRealm');
+      const list = Array.isArray(srvs) ? srvs : [];
+      const realm = list.find(x => x.id === lastId);
+      if (realm && !localStorage.getItem(OPEN_REALM_KEY)) {
+        const lastCh = localStorage.getItem('bimzi.lastChannel');
+        const texts = (realm.channels || []).filter(c => c.type === 'TEXT');
+        const first = texts.find(c => c.id === lastCh) || texts[0];
+        if (first) warm.push(loadChannelMessages(first.id));
+        texts.filter(c => c !== first).slice(0, 5).forEach(c => warm.push(loadChannelMessages(c.id)));
+        setActiveServer(realm);
+        if (first) setActiveChannel(first);
+        setIsHome(false);
+      }
+      // The most recent DMs, so opening one is instant.
+      const me = userRef.current?.id;
+      const recent = (Array.isArray(convs) ? convs : [])
+        .filter(c => c.messages?.length)
+        .sort((a, b) => (b.messages![0].createdAt > a.messages![0].createdAt ? 1 : -1))
+        .slice(0, 6);
+      for (const c of recent) {
+        const other = c.userOneId === me ? c.userTwoId : c.userOneId;
+        warm.push(loadDm(other));
+      }
+      await Promise.race([Promise.allSettled(warm), new Promise(r => setTimeout(r, 4000))]);
+      if (alive) setBootDone(true);
+    })().catch(() => { if (alive) setBootDone(true); });
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  // Remember where I was, to open there next time.
+  useEffect(() => {
+    if (!bootDone) return; // the start-up above reads it first
+    if (activeServer) localStorage.setItem('bimzi.lastRealm', activeServer.id);
+    else if (isHome) localStorage.removeItem('bimzi.lastRealm');
+  }, [activeServer, isHome, bootDone]);
+  // Keep the DM cache in step with what is on screen.
+  useEffect(() => {
+    const other = openDmRef.current;
+    if (other && dmConversationId) dmCacheRef.current.set(other, { id: dmConversationId, messages: dmMessages.filter(m => !m.pending && !m.failed) });
+  }, [dmMessages, dmConversationId]);
+  useEffect(() => { if (activeChannel?.type === 'TEXT') localStorage.setItem('bimzi.lastChannel', activeChannel.id); }, [activeChannel]);
+
   /** Warm the cache before a click: on hover, and for every text channel of the open realm. */
   const prefetchChannel = useCallback((channelId: string) => {
     if (!token || messageCacheRef.current.has(channelId)) return;
@@ -958,7 +1103,7 @@ export default function AppPage() {
   // Keep the cache in step with what is on screen (new, edited and deleted messages).
   useEffect(() => {
     const id = activeChannelRef.current?.id;
-    if (id && activeChannelRef.current?.type === 'TEXT') messageCacheRef.current.set(id, messages);
+    if (id && activeChannelRef.current?.type === 'TEXT') messageCacheRef.current.set(id, messages.filter(m => !m.pending && !m.failed));
   }, [messages]);
 
   useEffect(() => {
@@ -978,10 +1123,12 @@ export default function AppPage() {
     fetchServerMembers(activeServer.id);
   }, [activeServer, token, fetchServerMembers, prefetchChannel]);
 
+  useEffect(() => { activeChannelRef.current = activeChannel; }, [activeChannel]);
+  const activeChannelKey = activeChannel && activeChannel.type === 'TEXT' ? activeChannel.id : null;
   useEffect(() => {
-    activeChannelRef.current = activeChannel;
-    if (!activeChannel || !token || activeChannel.type !== 'TEXT') return;
-    const channelId = activeChannel.id;
+    // Keyed on the channel id: a topic or name change must not wipe the open chat.
+    if (!activeChannelKey || !token) return;
+    const channelId = activeChannelKey;
     // Show what we already have at once (like Discord), then refresh quietly in the background.
     const cached = messageCacheRef.current.get(channelId);
     jumpScrollRef.current = true;
@@ -991,15 +1138,32 @@ export default function AppPage() {
     setEditingMsgId(null);
     setOpenThreadId(null);
     setUnread(u => { if (!u[channelId]) return u; const n = { ...u }; delete n[channelId]; return n; });
+    setMsgLoadError(null);
     void loadChannelMessages(channelId).then(list => {
-      if (!list || activeChannelRef.current?.id !== channelId) return; // switched away meanwhile
+      if (activeChannelRef.current?.id !== channelId) return; // switched away meanwhile
+      if (!list) { if (!cached) setMsgLoadError(channelId); return; }
       jumpScrollRef.current = !cached;
-      setMessages(list);
+      setMessages(prev => mergeLive(list, prev, liveIdsRef.current));
       setReactions(prev => ({ ...prev, ...reactionsFromMessages(list) }));
     });
     // Stay in the room after leaving the channel so unread dots keep working.
     socket?.emit('join-channel', channelId);
-  }, [activeChannel, token]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChannelKey, token]);
+
+  /** Fetch the open channel again: after a reconnect, or when the person presses Retry. */
+  const reloadActiveChannel = useCallback(() => {
+    const channelId = activeChannelRef.current?.type === 'TEXT' ? activeChannelRef.current.id : null;
+    if (!channelId) return;
+    setMsgLoadError(null);
+    void loadChannelMessages(channelId).then(list => {
+      if (activeChannelRef.current?.id !== channelId) return;
+      if (!list) { setMsgLoadError(cur => cur ?? channelId); return; }
+      setMessages(prev => mergeLive(list, prev, liveIdsRef.current));
+      setReactions(prev => ({ ...prev, ...reactionsFromMessages(list) }));
+    });
+  }, [loadChannelMessages]);
+  useEffect(() => { resyncRef.current = reloadActiveChannel; }, [reloadActiveChannel]);
 
   // Listen to every text channel of every server, for unread dots and mention badges.
   useEffect(() => {
@@ -1175,7 +1339,29 @@ export default function AppPage() {
     setIsCamOn(false);
   };
 
-  lkLeaveHandlerRef.current = () => { void leaveVoiceChannel(); };
+  /** LiveKit gave up on its own retries (long network drop, server restart): get a fresh pass and join again. */
+  const rejoinVoice = async (channelId: string) => {
+    lkRejoinRef.current += 1;
+    showToast('Voice dropped. Reconnecting…');
+    try {
+      const data = await getVoiceToken(channelId, true);
+      if (voiceChannelRef.current !== channelId) return; // left meanwhile
+      await lk.join({ url: resolveLivekitUrl(data.url || voiceProviderUrlRef.current), token: data.token, channelId, inputDeviceId: selectedInputDevice || undefined, startMuted: isMuted });
+      lkRejoinRef.current = 0;
+      showToast('Voice reconnected.');
+    } catch {
+      if (voiceChannelRef.current !== channelId) return;
+      if (lkRejoinRef.current < 3) {
+        setTimeout(() => { if (voiceChannelRef.current === channelId) void rejoinVoice(channelId); }, 1500 * lkRejoinRef.current);
+      } else {
+        lkRejoinRef.current = 0;
+        void leaveVoiceChannel();
+        showToast('Voice disconnected. Check your connection and join again.', true);
+      }
+    }
+  };
+
+
 
   const toggleMic = () => {
     if (lkActive) { lk.toggleMic().catch(err => showChatError('Microphone: ' + (err as Error).message)); return; }
@@ -1332,6 +1518,32 @@ export default function AppPage() {
     if (sound) playSound(sound);
   };
 
+  useEffect(() => {
+    lkLeaveHandlerRef.current = (reason: string) => {
+      const call = lkCallRef.current;
+      if (call && (call.phase === 'live' || call.phase === 'connecting')) {
+        // A 1:1 call's media link dropped for good: end it on both sides instead of leaving a silent call open.
+        if (call.callId) socket?.emit('call:end', { callId: call.callId });
+        void clearLkCall('callEnd');
+        if (reason !== 'CLIENT_INITIATED') showToast(reason === 'DUPLICATE_IDENTITY' ? 'The call moved to your other device.' : 'Call dropped. Check your connection and call again.', true);
+        return;
+      }
+      const channelId = voiceChannelRef.current;
+      if (reason === 'DUPLICATE_IDENTITY') {
+        // Same account joined voice on another device or tab; like Discord, voice follows the newest one.
+        void leaveVoiceChannel();
+        showToast('Voice moved to your other device.');
+        return;
+      }
+      const deliberate = ['CLIENT_INITIATED', 'PARTICIPANT_REMOVED', 'ROOM_DELETED', 'ROOM_CLOSED', 'USER_REJECTED'].includes(reason);
+      if (channelId && !channelId.startsWith('dm_') && !deliberate && lkRejoinRef.current < 3) {
+        void rejoinVoice(channelId);
+        return;
+      }
+      void leaveVoiceChannel();
+      if (reason === 'PARTICIPANT_REMOVED') showToast('You were removed from voice.', true);
+    };
+  });
   const joinLkCall = async (call: LkCall, withVideo: boolean) => {
     const next: LkCall = { ...call, phase: 'connecting' };
     lkCallRef.current = next; setLkCall(next);
@@ -1401,6 +1613,7 @@ export default function AppPage() {
     'call:declined': (() => { const c = lkCallRef.current; void clearLkCall('callEnd'); if (c) showToast(`${c.peer.displayName || c.peer.username} declined the call.`); }) as (data: never) => void,
     'call:cancelled': (() => { const c = lkCallRef.current; const wasIncoming = c?.phase === 'incoming'; void clearLkCall(wasIncoming ? null : 'callEnd'); if (c && wasIncoming) showToast(`Missed call from ${c.peer.displayName || c.peer.username}`); }) as (data: never) => void,
     'call:ended': (() => { if (lkCallRef.current) void clearLkCall('callEnd'); }) as (data: never) => void,
+    'call:taken': ((d: { callId: string }) => { const c = lkCallRef.current; if (c?.phase === 'incoming' && c.callId === d.callId) { void clearLkCall(null); showToast('Answered on another device.'); } }) as (data: never) => void,
     'call:missed': (() => { const c = lkCallRef.current; void clearLkCall(null); if (c) showToast(c.phase === 'incoming' ? `Missed call from ${c.peer.displayName || c.peer.username}` : `${c.peer.displayName || c.peer.username} did not answer.`); }) as (data: never) => void,
     'call:failed': ((d: { reason?: string }) => { void clearLkCall(null); showToast(d.reason || 'Could not call.', true); }) as (data: never) => void,
   }; });
@@ -1659,38 +1872,104 @@ export default function AppPage() {
     el.animate([{ background: 'color-mix(in srgb, var(--aura, #8b7cf6) 22%, transparent)' }, { background: 'transparent' }], { duration: 1600, easing: 'ease-out' });
   };
   const showChatError = (text: string) => { setChatError(text); setTimeout(() => setChatError(''), 4000); };
-  const sendMessage = async (attachedFile?: string) => {
-    if ((!newMessage.trim() && !attachedFile) || !activeChannel || !token) return;
-    const res = await fetch(`/api/channels/${activeChannel.id}/messages`, {
+  /**
+   * Sending works like Discord: the message appears at once, the box clears, and the saved copy
+   * replaces it when the server answers. A failure keeps the text with Resend and Discard.
+   */
+  const tmpSeqRef = useRef(0);
+  /** The same text to the same place within half a second is a double press, not a second message. */
+  const lastSendRef = useRef({ key: '', at: 0 });
+  const isDoubleSend = (key: string) => {
+    const now = nowMs();
+    const dup = lastSendRef.current.key === key && now - lastSendRef.current.at < 500;
+    lastSendRef.current = { key, at: now };
+    return dup;
+  };
+  const outboxRef = useRef(new Map<string, { kind: 'channel' | 'dm'; target: string; body: Record<string, unknown> }>());
+  const swapSent = <T extends { id: string }>(prev: T[], tmpId: string, saved: T): T[] =>
+    prev.some(m => m.id === saved.id) ? prev.filter(m => m.id !== tmpId) : prev.map(m => (m.id === tmpId ? saved : m));
+  const deliver = async (tmpId: string) => {
+    const job = outboxRef.current.get(tmpId);
+    if (!job || !token) return;
+    const markFailed = (why: string) => {
+      if (job.kind === 'channel') setMessages(prev => prev.map(m => (m.id === tmpId ? { ...m, pending: false, failed: why } : m)));
+      else setDmMessages(prev => prev.map(m => (m.id === tmpId ? { ...m, pending: false, failed: why } : m)));
+    };
+    // The temporary id doubles as a nonce, so a retry can never post the message twice.
+    const post = () => fetch(job.kind === 'channel' ? `/api/channels/${job.target}/messages` : '/api/dms', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ content: newMessage.trim() || '📎', fileUrl: attachedFile, replyToId: replyTo?.id }),
+      body: JSON.stringify({ ...job.body, nonce: tmpId }),
     });
-    if (res.ok) {
-      const msg = await res.json();
-      socket?.emit('send-message', { channelId: activeChannel.id, message: msg });
-      setMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
-      setNewMessage('');
-      setReplyTo(null);
-    } else {
-      const data = await res.json().catch(() => ({}));
-      showChatError(data.error || 'Message not sent. Try again.');
+    let res: Response;
+    try {
+      res = await post();
+    } catch {
+      try {
+        await new Promise(r => setTimeout(r, 700));
+        res = await post();
+      } catch {
+        markFailed('Not sent: no connection.');
+        return;
+      }
     }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.id) {
+      markFailed(data?.error ? `Not sent: ${data.error}` : 'Not sent. Try again.');
+      return;
+    }
+    outboxRef.current.delete(tmpId);
+    liveIdsRef.current.add(data.id);
+    if (job.kind === 'channel') setMessages(prev => swapSent(prev, tmpId, data as Message));
+    else setDmMessages(prev => swapSent(prev, tmpId, data as DirectMessage));
+  };
+  const retrySend = (tmpId: string) => {
+    if (!outboxRef.current.has(tmpId)) return;
+    setMessages(prev => prev.map(m => (m.id === tmpId ? { ...m, pending: true, failed: null } : m)));
+    setDmMessages(prev => prev.map(m => (m.id === tmpId ? { ...m, pending: true, failed: null } : m)));
+    void deliver(tmpId);
+  };
+  const discardFailed = (tmpId: string) => {
+    outboxRef.current.delete(tmpId);
+    setMessages(prev => prev.filter(m => m.id !== tmpId));
+    setDmMessages(prev => prev.filter(m => m.id !== tmpId));
+  };
+  const newTmpId = () => `tmp-${nowMs().toString(36)}-${(++tmpSeqRef.current).toString(36)}`;
+
+
+  const sendMessage = async (attachedFile?: string) => {
+    if ((!newMessage.trim() && !attachedFile) || !activeChannel || !token || !user) return;
+    const content = newMessage.trim() || '📎';
+    if (isDoubleSend(`${activeChannel.id}|${content}|${attachedFile || ''}`)) return;
+    const tmpId = newTmpId();
+    const body = { content, fileUrl: attachedFile, replyToId: replyTo?.id };
+    outboxRef.current.set(tmpId, { kind: 'channel', target: activeChannel.id, body });
+    const draft: Message = {
+      id: tmpId,
+      content,
+      fileUrl: attachedFile,
+      createdAt: new Date(nowMs()).toISOString(),
+      channelId: activeChannel.id,
+      replyTo: replyTo ? { id: replyTo.id, content: replyTo.content, fileUrl: replyTo.fileUrl, user: replyTo.user } : null,
+      pending: true,
+      user: { id: user.id, username: user.username, displayName: user.displayName, avatarUrl: user.avatarUrl || undefined, className: user.className, xp: user.xp },
+    };
+    jumpScrollRef.current = true;
+    setMessages(prev => [...prev, draft]);
+    setNewMessage('');
+    setReplyTo(null);
+    await deliver(tmpId);
   };
 
   const sendDirectMessage = async (attachedFile?: string) => {
-    if ((!newDmMessage.trim() && !attachedFile) || !dmConversationId || !activeDmUser || !token) return;
-    const res = await fetch('/api/dms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ conversationId: dmConversationId, content: newDmMessage || '📎', fileUrl: attachedFile }),
-    });
-    if (res.ok) {
-      const msg = await res.json();
-      socket?.emit('send-dm', { conversationId: dmConversationId, message: msg, targetUserId: activeDmUser.id });
-      setDmMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
-      setNewDmMessage('');
-    }
+    if ((!newDmMessage.trim() && !attachedFile) || !dmConversationId || !activeDmUser || !token || !user) return;
+    const content = newDmMessage.trim() || '📎';
+    if (isDoubleSend(`${dmConversationId}|${content}|${attachedFile || ''}`)) return;
+    const tmpId = newTmpId();
+    outboxRef.current.set(tmpId, { kind: 'dm', target: dmConversationId, body: { conversationId: dmConversationId, content, fileUrl: attachedFile } });
+    setDmMessages(prev => [...prev, { id: tmpId, content, fileUrl: attachedFile, senderId: user.id, createdAt: new Date(nowMs()).toISOString(), sender: user, pending: true }]);
+    setNewDmMessage('');
+    await deliver(tmpId);
   };
 
   const handleFileAttach = (forDm: boolean) => {
@@ -1702,7 +1981,28 @@ export default function AppPage() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, forDm: boolean) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !token) return;
+    if (file) await uploadAndSend(file, forDm);
+  };
+  /** Pasted screenshots and dropped files take the same path as the paperclip. */
+  const filesFrom = (list: DataTransferItemList | FileList | null | undefined): File[] => {
+    if (!list) return [];
+    if ('length' in list && list.length && list[0] instanceof File) return Array.from(list as FileList);
+    return Array.from(list as DataTransferItemList).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => Boolean(f));
+  };
+  const onComposerPaste = (e: React.ClipboardEvent, forDm: boolean) => {
+    const files = filesFrom(e.clipboardData?.items);
+    if (!files.length) return; // plain text paste
+    e.preventDefault();
+    void uploadAndSend(files[0], forDm);
+  };
+  const onComposerDrop = (e: React.DragEvent, forDm: boolean) => {
+    const files = filesFrom(e.dataTransfer?.files);
+    if (!files.length) return;
+    e.preventDefault();
+    void uploadAndSend(files[0], forDm);
+  };
+  const uploadAndSend = async (file: File, forDm: boolean) => {
+    if (!token || upload) return;
     const bad = checkFile(file);
     if (bad) { showToast(bad, true); return; }
     setUpload({ name: file.name, progress: 0 });
@@ -1736,6 +2036,7 @@ export default function AppPage() {
 
   const startEdit = (msg: Message) => {
     editDraftRef.current = msg.content;
+    setEditSeed(msg.content);
     setEditingMsgId(msg.id);
   };
 
@@ -1799,9 +2100,15 @@ export default function AppPage() {
 
   const openDirectMessage = async (targetUser: User) => {
     setIsHome(true); setActiveServer(null); setActiveChannel(null); setActiveDmUser(targetUser);
-    const res = await fetch(`/api/dms?targetUserId=${targetUser.id}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (res.ok) { const c = await res.json(); setDmConversationId(c.id); setDmMessages(c.messages || []); }
-
+    openDmRef.current = targetUser.id;
+    const cached = dmCacheRef.current.get(targetUser.id);
+    if (cached) { setDmConversationId(cached.id); setDmMessages(cached.messages); }
+    else setDmMessages([]);
+    const fresh = await loadDm(targetUser.id);
+    if (fresh && openDmRef.current === targetUser.id) {
+      setDmConversationId(fresh.id);
+      setDmMessages(prev => mergeLive(fresh.messages, prev, liveIdsRef.current));
+    }
   };
 
   /** Sends a request by exact username; also used from profile popups with a user id. */
@@ -2067,7 +2374,7 @@ export default function AppPage() {
     const raw = code.trim();
     if (!raw) return;
     // Extract just the code part if a full URL was pasted
-    const extracted = raw.includes('/invite/') ? raw.split('/invite/').pop()?.trim() || raw : raw;
+    const extracted = inviteCodeFrom(raw) || raw;
     setJoinServerError('');
     try {
       const res = await fetch('/api/servers/join', {
@@ -2091,6 +2398,34 @@ export default function AppPage() {
       setJoinServerError('Network error. Please try again.');
     }
   };
+
+  // An invite opened while signed out waits in storage; accept it once the app has a login.
+  const pendingInviteDone = useRef(false);
+  useEffect(() => {
+    if (!token || pendingInviteDone.current) return;
+    pendingInviteDone.current = true;
+    const code = localStorage.getItem(PENDING_INVITE_KEY);
+    if (!code) return;
+    localStorage.removeItem(PENDING_INVITE_KEY);
+    void acceptInvite(code, token).then(r => {
+      if ('error' in r) { showToast(r.error, true); return; }
+      localStorage.setItem(OPEN_REALM_KEY, r.serverId);
+      void fetchServersRef.current();
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  // Open the realm just joined from an invite page or card.
+  useEffect(() => {
+    const id = localStorage.getItem(OPEN_REALM_KEY);
+    if (!id) return;
+    const srv = servers.find(x => x.id === id);
+    if (!srv) return;
+    localStorage.removeItem(OPEN_REALM_KEY);
+    setActiveServer(srv);
+    setIsHome(false);
+    showToast(`Welcome to ${srv.name}!`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [servers]);
 
 
 
@@ -2161,255 +2496,40 @@ export default function AppPage() {
   const fmtDate = (d: string) => new Date(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const isUserOnline = (userId: string) => onlineUsers.some(u => u.userId === userId);
 
+  /* ─── Message rows ──────────────────────────────────────── */
+  // Rows are memoised outside this component; they read the latest handlers through this ref,
+  // so typing or voice activity never rebuilds (and never reloads the images of) the message list.
+  useEffect(() => {
+    rowActionsRef.current = {
+      addReaction: (id, e) => addReaction(id, e),
+      openReactionPicker: id => { setReactionTargetMsgId(id); setShowEmojiPicker(true); },
+      reply: m => { setReplyTo(m as Message); msgInputRef.current?.focus(); },
+      openThread: id => setOpenThreadId(id),
+      startEdit: m => startEdit(m as Message),
+      saveEdit: id => { void saveEdit(id); },
+      cancelEdit: () => setEditingMsgId(null),
+      editDraft: editDraftRef,
+      togglePin: id => { void togglePin(id); },
+      deleteMessage: id => { void deleteMessage(id); },
+      openProfile: u => setSelectedUserForProfile({ id: u.id, username: u.username, email: '', avatarUrl: u.avatarUrl, className: u.className, xp: u.xp, displayName: u.displayName }),
+      jumpTo: id => jumpToMessage(id),
+      retrySend: id => retrySend(id),
+      discardFailed: id => discardFailed(id),
+      realmJoined: id => { localStorage.setItem(OPEN_REALM_KEY, id); void fetchServersRef.current(); },
+    };
+  });
   if (!user) return null;
 
   const textChannels = channels.filter(c => c.type === 'TEXT');
   const voiceChannels = channels.filter(c => c.type === 'VOICE');
   const onlineFriends = friends.filter(f => isUserOnline(f.id));
 
-  /* ─── Message Component ─────────────────────────────────── */
-  const MessageBubble = ({ msg, isOwn, prevMsg }: { msg: Message | DirectMessage; isOwn: boolean; prevMsg?: Message | DirectMessage }) => {
-    const [hovered, setHovered] = useState(false);
-    const [showInlineEmoji, setShowInlineEmoji] = useState(false);
-    const [showContextMenu, setShowContextMenu] = useState(false);
-    const [ctxPos, setCtxPos] = useState({ x: 0, y: 0 });
-    const msgUser = 'user' in msg ? msg.user : msg.sender;
-    const msgId = msg.id;
-    const msgReactions = reactions[msgId] || {};
-    const isReply = msg.content.startsWith('> @');
-    const prevMsgUser = prevMsg ? ('user' in prevMsg ? prevMsg.user : prevMsg.sender) : null;
-    const isGrouped = prevMsgUser?.id === msgUser.id &&
-      Math.abs(new Date(msg.createdAt).getTime() - new Date(prevMsg!.createdAt).getTime()) < 5 * 60 * 1000;
 
-    const quickReactions = ['❤️','😂','🔥','😢'];
-    const closeCtx = () => setShowContextMenu(false);
-    const handleContextMenu = (e: React.MouseEvent) => {
-      e.preventDefault();
-      setCtxPos({ x: e.clientX, y: e.clientY });
-      setShowContextMenu(true);
-    };
-
-    return (
-      <div
-        className={`${styles.messageGroup} ${isGrouped ? styles.messageGrouped : ''} ${!isOwn && mentionsUser(msg.content, user.username) ? styles.messageMentioned : ''}`}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => { setHovered(false); setShowInlineEmoji(false); }}
-        onContextMenu={handleContextMenu}
-        style={{ position: 'relative' }}
-        id={`msg-${msgId}`}
-      >
-        {/* ── Discord hover action bar ── */}
-        {hovered && !showContextMenu && (
-          <div className={styles.msgHoverBar}>
-            {quickReactions.map(e => (
-              <button key={e} className={styles.msgHoverEmoji} onClick={() => addReaction(msgId, e)} title={e}>{e}</button>
-            ))}
-            <div className={styles.msgHoverDivider} />
-            <button className={styles.msgHoverBtn} title="Add Reaction" onClick={() => setShowInlineEmoji(v => !v)}>
-              <SmilePlus size={16} />
-            </button>
-            {'user' in msg && (
-              <button className={styles.msgHoverBtn} title="Reply" onClick={() => { setReplyTo(msg as Message); msgInputRef.current?.focus(); }}>
-                <CornerUpLeft size={16} />
-              </button>
-            )}
-            {'user' in msg && !(msg as Message).threadParentId && (
-              <button className={styles.msgHoverBtn} title={(msg as Message).threadCount ? 'Open thread' : 'Create thread'} onClick={() => setOpenThreadId(msgId)}>
-                <MessageSquareText size={16} />
-              </button>
-            )}
-            {isOwn && 'user' in msg && (
-              <button className={styles.msgHoverBtn} title="Edit" onClick={() => startEdit(msg as Message)}>
-                <Pencil size={15} />
-              </button>
-            )}
-            <button className={styles.msgHoverBtn} title="More"
-              onClick={(e) => { e.stopPropagation(); setCtxPos({ x: e.clientX, y: e.clientY - 200 }); setShowContextMenu(true); }}>
-              <span style={{ fontSize: '1rem', letterSpacing: '0.1em', lineHeight: 1 }}>···</span>
-            </button>
-          </div>
-        )}
-
-
-        {/* ── Inline emoji picker ── */}
-        {showInlineEmoji && (
-          <div className={styles.quickEmojiPicker}>
-            {EMOJIS.slice(0, 36).map(e => (
-              <button key={e} className={styles.quickEmojiBtn}
-                onClick={() => { addReaction(msgId, e); setShowInlineEmoji(false); }}>{e}</button>
-            ))}
-          </div>
-        )}
-
-        {/* ── Context menu ── */}
-        {showContextMenu && (
-          <>
-            <div style={{ position: 'fixed', inset: 0, zIndex: 999 }} onClick={closeCtx} />
-            <div
-              className={styles.contextMenu}
-              style={{ position: 'fixed', left: Math.min(ctxPos.x, window.innerWidth - 240), top: Math.min(ctxPos.y, window.innerHeight - 420), zIndex: 1000 }}
-              onClick={e => e.stopPropagation()}
-            >
-              <div className={styles.ctxReactionRow}>
-                {quickReactions.map(e => (
-                  <button key={e} className={styles.ctxReactionBtn} onClick={() => { addReaction(msgId, e); closeCtx(); }}>{e}</button>
-                ))}
-                <button className={styles.ctxMoreReactionBtn}
-                  onClick={() => { setReactionTargetMsgId(msgId); setShowEmojiPicker(true); closeCtx(); }}>
-                  <SmilePlus size={14} />
-                </button>
-              </div>
-              <div className={styles.ctxDivider} />
-              {'user' in msg && (
-                <button className={styles.ctxItem} onClick={() => { setReplyTo(msg as Message); closeCtx(); msgInputRef.current?.focus(); }}>
-                  <CornerUpLeft size={15} /> Reply
-                </button>
-              )}
-              {'user' in msg && !(msg as Message).threadParentId && (
-                <button className={styles.ctxItem} onClick={() => { setOpenThreadId(msgId); closeCtx(); }}>
-                  <MessageSquareText size={15} /> {(msg as Message).threadCount ? 'Open Thread' : 'Create Thread'}
-                </button>
-              )}
-              {isOwn && 'user' in msg && (
-                <button className={styles.ctxItem} onClick={() => { startEdit(msg as Message); closeCtx(); }}>
-                  <Pencil size={15} /> Edit Message
-                </button>
-              )}
-              {'user' in msg && (
-                <button className={styles.ctxItem} onClick={() => { togglePin(msgId); closeCtx(); }}>
-                  <Pin size={15} /> {(msg as Message).pinned ? 'Unpin Message' : 'Pin Message'}
-                </button>
-              )}
-              <button className={styles.ctxItem} onClick={() => { navigator.clipboard?.writeText(msg.content); closeCtx(); }}>
-                <span>📋</span> Copy Text
-              </button>
-              {isOwn && (
-                <button className={styles.ctxItem} onClick={() => { deleteMessage(msgId); closeCtx(); }}>
-                  <Trash2 size={15} /> Delete Message
-                </button>
-              )}
-              <div className={styles.ctxDivider} />
-              <button className={styles.ctxItem} onClick={() => { navigator.clipboard?.writeText(msgId); closeCtx(); }}>
-                <span>🔗</span> Copy Message ID
-              </button>
-              <button className={`${styles.ctxItem} ${styles.ctxItemDanger}`} onClick={closeCtx}>
-                <span>🚩</span> Report Message
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* ── Avatar col ── */}
-        <div className={styles.messageAvatarCol}>
-          {isGrouped ? (
-            <span className={styles.messageCompactTime}>{hovered ? fmt(msg.createdAt) : ''}</span>
-          ) : (
-            <div
-              className={styles.messageAvatar}
-              style={msgUser.avatarUrl ? { backgroundImage: `url(${msgUser.avatarUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
-              onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '', avatarUrl: msgUser.avatarUrl, className: msgUser.className, xp: msgUser.xp, displayName: msgUser.displayName })}
-            >
-              {!msgUser.avatarUrl && msgUser.username.charAt(0).toUpperCase()}
-            </div>
-          )}
-        </div>
-
-        {/* ── Message body ── */}
-        <div className={styles.messageBody}>
-          {!isGrouped && (
-            <div className={styles.messageHeader}>
-              <span
-                className={`${styles.messageAuthor} ${isOwn ? styles.messageAuthorSelf : ''}`}
-                style={classNameColor(msgUser.className) ? { color: classNameColor(msgUser.className) } : undefined}
-                onClick={() => setSelectedUserForProfile({ id: msgUser.id, username: msgUser.username, email: '', avatarUrl: msgUser.avatarUrl, className: msgUser.className, xp: msgUser.xp, displayName: msgUser.displayName })}
-              >
-                {msgUser.displayName || msgUser.username}
-              </span>
-              <ClassTag className={msgUser.className} xp={msgUser.xp} />
-              <span className={styles.messageTimestamp}>{fmtDate(msg.createdAt)} at {fmt(msg.createdAt)}</span>
-            </div>
-          )}
-          {'replyTo' in msg && msg.replyTo && (
-            <button type="button" className={chatStyles.quote} onClick={() => jumpToMessage(msg.replyTo!.id)} title="Jump to the original message">
-              <CornerUpLeft size={12} aria-hidden />
-              <strong>@{msg.replyTo.user.displayName || msg.replyTo.user.username}</strong>
-              <span>{msg.replyTo.content && msg.replyTo.content !== '📎' ? msg.replyTo.content.split('\n')[0].slice(0, 120) : 'Attachment'}</span>
-            </button>
-          )}
-          {isReply && (
-            <div className={styles.replyPreview}>
-              <CornerUpLeft size={10} style={{ flexShrink: 0 }} />
-              <span className={styles.replyPreviewContent}>
-                {msg.content.split('\n')[0].replace('> @', '').slice(0, 100)}
-              </span>
-            </div>
-          )}
-          {/* File / Image Attachment */}
-          {msg.fileUrl && msg.fileUrl.startsWith('data:') ? (
-            <Attachment url={msg.fileUrl} />
-          ) : !msg.fileUrl && msg.content.includes('data:image') ? (
-            <img src={msg.content.substring(msg.content.indexOf('data:image'))} alt="attachment" className={styles.msgImage} />
-          ) : null}
-
-          {/* Message Text */}
-          {editingMsgId === msgId ? (
-            <div className={styles.editBox}>
-              <textarea
-                className={styles.editInput}
-                defaultValue={editDraftRef.current}
-                autoFocus
-                rows={Math.min(8, Math.max(1, editDraftRef.current.split('\n').length))}
-                onChange={e => { editDraftRef.current = e.target.value; }}
-                onKeyDown={e => {
-                  if (e.key === 'Escape') setEditingMsgId(null);
-                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(msgId); }
-                }}
-              />
-              <div className={styles.editHint}>escape to <button onClick={() => setEditingMsgId(null)}>cancel</button> • enter to <button onClick={() => saveEdit(msgId)}>save</button></div>
-            </div>
-          ) : (!msg.content.startsWith('data:image')) && !(msg.fileUrl && msg.content === '📎') && (
-            <p className={styles.messageText}>
-              <MessageContent
-                me={user.username}
-                text={isReply ? msg.content.split('\n').slice(1).join('\n') : (msg.content.includes('data:image') ? msg.content.substring(0, msg.content.indexOf('data:image')) : msg.content)}
-              />
-              {'editedAt' in msg && msg.editedAt && <span className={styles.editedTag} title={new Date(msg.editedAt).toLocaleString()}> (edited)</span>}
-              {'pinned' in msg && msg.pinned && <Pin size={11} className={styles.pinnedTag} aria-label="Pinned" />}
-            </p>
-          )}
-          {msg.fileUrl && !msg.fileUrl.startsWith('data:') && <Attachment url={msg.fileUrl} />}
-          {'threadCount' in msg && (msg.threadCount || 0) > 0 && (
-            <button type="button" className={chatStyles.threadLink} onClick={() => setOpenThreadId(msgId)}>
-              <MessageSquareText size={13} aria-hidden /> {msg.threadCount === 1 ? '1 reply' : `${msg.threadCount} replies`}
-            </button>
-          )}
-          {Object.keys(msgReactions).length > 0 && (
-            <div className={styles.reactionsRow}>
-              {Object.entries(msgReactions).map(([emoji, users]) => (
-                <button
-                  key={emoji}
-                  className={`${styles.reactionBadge} ${users.includes(user.id) ? styles.reactionBadgeActive : ''}`}
-                  onClick={() => addReaction(msgId, emoji)}
-                >
-                  {emoji} <span>{users.length}</span>
-                </button>
-              ))}
-              <button
-                className={styles.reactionBadge}
-                onClick={() => { setReactionTargetMsgId(msgId); setShowEmojiPicker(true); }}
-                title="Add reaction"
-              >
-                <SmilePlus size={12} />
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   /* ─── Voice Channel View ──────────────────────────────────── */
-  const VoiceChannelView = ({ channel }: { channel: Channel }) => {
+  // A plain render function, not a component: a component defined here would remount (and restart
+  // its video elements) on every render of the page.
+  const renderVoiceChannel = (channel: Channel) => {
     const isConnected = activeVoiceChannelId === channel.id;
     const normKey = activeServer?.name ? `${activeServer.name.toLowerCase()}:${channel.name.toLowerCase()}` : channel.id;
     const allChannelUsers = voiceChannelUsersMap[channel.id] || (normKey ? voiceChannelUsersMap[normKey] : undefined) || [];
@@ -2621,17 +2741,19 @@ export default function AppPage() {
 
   /* ─── Message Input (inlined to prevent React remounting / focus loss) ─── */
 
+  // A held Enter key repeats, and phone keyboards fire Enter while composing a word: neither may send.
+  const isSendKey = (e: React.KeyboardEvent) => e.key === 'Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing;
   const handleMsgKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      if (isSendKey(e)) void sendMessage();
     }
   };
 
   const handleDmKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      sendDirectMessage();
+      if (isSendKey(e)) void sendDirectMessage();
     }
   };
 
@@ -2663,11 +2785,11 @@ export default function AppPage() {
             <button type="button" onClick={() => setReplyTo(null)}><X size={14} /></button>
           </div>
         )}
-        <div className={styles.inputWrapper}>
+        <div className={styles.inputWrapper} onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }} onDrop={e => onComposerDrop(e, forDm)}>
           <button type="button" className={styles.inputActionBtn} onClick={() => handleFileAttach(forDm)} title="Attach a file (up to 25 MB)" disabled={Boolean(upload)}>
             <Paperclip size={18} />
           </button>
-          <input ref={forDm ? dmFileInputRef : fileInputRef} type="file" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip" style={{ display: 'none' }} onChange={e => { void handleFileChange(e, forDm); }} />
+          <input ref={forDm ? dmFileInputRef : fileInputRef} type="file" accept="image/*,video/*,audio/*,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.json,.zip,.rar,.7z" style={{ display: 'none' }} onChange={e => { void handleFileChange(e, forDm); }} />
           <input
             ref={forDm ? dmInputRef : msgInputRef}
             className={styles.messageInput}
@@ -2675,6 +2797,7 @@ export default function AppPage() {
             value={forDm ? newDmMessage : newMessage}
             onChange={e => forDm ? setNewDmMessage(e.target.value) : setNewMessage(e.target.value)}
             onKeyDown={forDm ? handleDmKeyDown : handleMsgKeyDown}
+            onPaste={e => onComposerPaste(e, forDm)}
             autoComplete="off"
           />
           <div style={{ position: 'relative' }}>
@@ -2991,7 +3114,7 @@ export default function AppPage() {
                     <h2 className={styles.welcomeTitle}>{activeDmUser.username}</h2>
                     <p className={styles.welcomeDesc}>Start of your DM history with @{activeDmUser.username}</p>
                   </div>
-                  {dmMessages.map(msg => <MessageBubble key={msg.id} msg={msg} isOwn={msg.senderId === user.id} />)}
+                  {dmMessages.map((msg, i) => <MessageRow key={msg.id} msg={msg} prev={dmMessages[i - 1]} isOwn={msg.senderId === user.id} reactions={reactions[msg.id]} editText={null} meId={user.id} meName={user.username} channel={false} actions={rowActionsRef} />)}
                   <div ref={dmMessagesEndRef} />
                 </div>
                 {renderMessageInput(true)}
@@ -3159,7 +3282,13 @@ export default function AppPage() {
                           <h2 className={styles.welcomeTitle}>Welcome to #{activeChannel.name}!</h2>
                           <p className={styles.welcomeDesc}>This is the start of the #{activeChannel.name} channel.</p>
                         </div>
-                        {messages.map(msg => <MessageBubble key={msg.id} msg={msg} isOwn={msg.user.id === user.id} />)}
+                        {msgLoadError === activeChannel.id && (
+                          <div className={chatStyles.loadFailed} role="alert">
+                            <span>Messages did not load. Check your connection.</span>
+                            <button type="button" onClick={reloadActiveChannel}>Retry</button>
+                          </div>
+                        )}
+                        {messages.map((msg, i) => <MessageRow key={msg.id} msg={msg} prev={messages[i - 1]} isOwn={msg.user.id === user.id} reactions={reactions[msg.id]} editText={editingMsgId === msg.id ? editSeed : null} meId={user.id} meName={user.username} channel actions={rowActionsRef} />)}
                         <div ref={messagesEndRef} />
                       </div>
                       {renderMessageInput(false)}
@@ -3168,7 +3297,7 @@ export default function AppPage() {
                     lkActive && lk.channelId === activeChannel.id ? (
                       <LiveVoiceRoom voice={lk} channelName={activeChannel.name} onLeave={() => { void leaveVoiceChannel(); }} onError={showChatError} />
                     ) : (
-                      <VoiceChannelView channel={activeChannel} />
+                      renderVoiceChannel(activeChannel)
                     )
                   )}
                 </div>

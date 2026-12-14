@@ -1,72 +1,39 @@
-"use client";
+import type { Metadata } from 'next';
+import prisma from '@/lib/prisma';
+import { inviteCodeFrom } from '@/lib/invite';
+import { isUserOnline } from '@/lib/realtime';
+import { InvitePage, type InvitePreview } from '@/components/invite/InviteCard';
 
-import { useEffect, useState } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import { motion } from 'framer-motion';
+export const dynamic = 'force-dynamic';
 
-export default function InvitePage() {
-  const router = useRouter();
-  const params = useParams();
-  const code = params?.code as string;
-  const [status, setStatus] = useState('Joining server...');
-  const [error, setError] = useState(false);
+async function load(raw: string): Promise<InvitePreview | null> {
+  const code = inviteCodeFrom(decodeURIComponent(raw));
+  if (!code) return null;
+  const server = await prisma.server.findUnique({
+    where: { inviteCode: code },
+    select: { id: true, name: true, imageUrl: true, members: { select: { userId: true }, take: 5000 } },
+  }).catch(() => null);
+  if (!server) return null;
+  return { code, serverId: server.id, name: server.name, imageUrl: server.imageUrl?.startsWith('data:') ? null : server.imageUrl, members: server.members.length, online: server.members.reduce((n, m) => n + (isUserOnline(m.userId) ? 1 : 0), 0) };
+}
 
-  useEffect(() => {
-    const token = localStorage.getItem('arise_token');
-    if (!token) {
-      router.push('/login');
-      return;
-    }
+/** Link previews (WhatsApp, Discord, X, iMessage) show the realm's name and a card image. */
+export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
+  const preview = await load((await params).code);
+  if (!preview) return { title: 'Invite not found · Bimzi', robots: { index: false } };
+  const title = `Join ${preview.name} on Bimzi`;
+  const description = `${preview.members.toLocaleString()} member${preview.members === 1 ? '' : 's'}. Chat, voice and Go Live together in Veyra.`;
+  return {
+    title,
+    description,
+    robots: { index: false },
+    openGraph: { title, description, type: 'website', siteName: 'Bimzi' },
+    twitter: { card: 'summary_large_image', title, description },
+  };
+}
 
-    if (!code) return;
-
-    fetch('/api/servers/join', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ inviteCode: code }),
-    })
-      .then(async res => {
-        if (res.ok) {
-          const server = await res.json();
-          setStatus(`Joined ${server.name}! Redirecting...`);
-          setTimeout(() => {
-            router.push('/app');
-          }, 1000);
-        } else {
-          const err = await res.json();
-          setStatus(err.error || 'Invalid invite link.');
-          setError(true);
-        }
-      })
-      .catch(() => {
-        setStatus('Failed to join server.');
-        setError(true);
-      });
-  }, [code, router]);
-
-  return (
-    <div style={{ minHeight: '100vh', background: '#0a0a0f', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontFamily: 'Inter, sans-serif' }}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        style={{ background: '#111118', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 16, padding: 32, textAlign: 'center', maxWidth: 400 }}
-      >
-        <div style={{ width: 64, height: 64, borderRadius: '50%', background: error ? 'rgba(237,66,69,0.15)' : 'rgba(35,165,89,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', margin: '0 auto 16px' }}>
-          {error ? '❌' : '🎉'}
-        </div>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: 8 }}>{status}</h2>
-        {error && (
-          <button
-            onClick={() => router.push('/app')}
-            style={{ marginTop: 16, padding: '10px 20px', background: '#5865f2', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
-          >
-            Go to App
-          </button>
-        )}
-      </motion.div>
-    </div>
-  );
+export default async function Page({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  const preview = await load(code);
+  return <InvitePage code={inviteCodeFrom(decodeURIComponent(code)) || code} initial={preview} />;
 }

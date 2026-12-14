@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { openChannelRoom } from '@/lib/realtime';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { cleanChannelName, getServerAccess } from '@/lib/serverAccess';
@@ -43,6 +44,7 @@ export async function POST(req: Request, { params }: Ctx) {
     if (count >= 200) return NextResponse.json({ error: 'A realm can have up to 200 channels.' }, { status: 400 });
 
     const channel = await prisma.channel.create({ data: { name, type, serverId } });
+    openChannelRoom(channel.id);
     return NextResponse.json(channel);
   } catch (error) {
     console.error('Create channel error:', error);

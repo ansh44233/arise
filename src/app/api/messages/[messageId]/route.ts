@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { getChannelAccess } from '@/lib/channelAccess';
+import { emitToChannel } from '@/lib/realtime';
 
 const MAX_LEN = 4000;
 
@@ -24,6 +25,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ messag
     data: { content, editedAt: new Date() },
     select: { id: true, content: true, editedAt: true, channelId: true },
   });
+  emitToChannel(updated.channelId, 'channel-event', { channelId: updated.channelId, type: 'message-edited', payload: { id: updated.id, content: updated.content, editedAt: updated.editedAt } });
   return NextResponse.json(updated);
 }
 
@@ -39,5 +41,6 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ messa
     if (!access?.canManageMessages) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
   }
   await prisma.message.delete({ where: { id: messageId } });
+  emitToChannel(msg.channelId, 'channel-event', { channelId: msg.channelId, type: 'message-deleted', payload: { id: messageId } });
   return NextResponse.json({ id: messageId, channelId: msg.channelId, deleted: true });
 }

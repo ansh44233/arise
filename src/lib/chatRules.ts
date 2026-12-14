@@ -46,8 +46,11 @@ export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 /** File types people can upload, by extension, with the type the file is served as. */
 export const UPLOAD_TYPES: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
-  mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4',
+  // iPhone photos. Browsers other than Safari cannot show them, so they are offered as a download.
+  heic: 'application/octet-stream', heif: 'application/octet-stream',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4', '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', opus: 'audio/ogg',
+  csv: 'text/csv; charset=utf-8', md: 'text/plain; charset=utf-8', json: 'application/json', rar: 'application/octet-stream', '7z': 'application/octet-stream',
   pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', zip: 'application/zip',
   doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -59,6 +62,19 @@ export function uploadExt(fileName: string): string | null {
   const m = /\.([a-z0-9]{1,5})$/i.exec(fileName.trim());
   const ext = m?.[1].toLowerCase();
   return ext && ext in UPLOAD_TYPES ? ext : null;
+}
+
+/** File extension for a browser MIME type, for files picked without a usable name (camera, clipboard, share sheet). */
+const EXT_FOR_TYPE: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif',
+  'image/heic': 'heic', 'image/heif': 'heif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/3gpp': '3gp',
+  'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm',
+  'application/pdf': 'pdf', 'text/plain': 'txt', 'text/csv': 'csv', 'application/json': 'json', 'application/zip': 'zip',
+};
+
+/** Allowed extension from the name, or else from the MIME type; null when neither is allowed. */
+export function uploadExtFor(fileName: string, mimeType: string): string | null {
+  return uploadExt(fileName) || EXT_FOR_TYPE[(mimeType || '').split(';')[0].trim().toLowerCase()] || null;
 }
 
 /** Stored file names are random hex plus an allowed extension; anything else is rejected before touching disk. */

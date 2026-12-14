@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AudioPresets,
   ConnectionQuality,
+  DisconnectReason,
   Participant,
   RemoteParticipant,
   RemoteTrack,
@@ -233,7 +234,7 @@ export function useLiveKitVoice(callbacks: Callbacks = {}) {
         setStatus('idle');
         setChannelId(null);
         setParticipants([]);
-        callbacksRef.current.onDisconnected?.(String(reason ?? 'unknown'));
+        callbacksRef.current.onDisconnected?.(reason === undefined ? 'UNKNOWN_REASON' : (DisconnectReason[reason] ?? String(reason)));
       });
 
     try {

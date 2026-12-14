@@ -1,4 +1,6 @@
+import { beginSend, cleanNonce, priorSend } from '@/lib/sendOnce';
 import { NextResponse } from 'next/server';
+import { emitToUser } from '@/lib/realtime';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 
@@ -98,7 +100,10 @@ export async function POST(req: Request) {
     const auth = await getAuthenticatedUser(req);
     if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { conversationId, content, fileUrl } = await req.json();
+    const { conversationId, content, fileUrl, nonce } = await req.json();
+    const onceKey = cleanNonce(nonce) ? `${auth.userId}:${nonce}` : null;
+    const earlier = await priorSend(onceKey);
+    if (earlier) return NextResponse.json(earlier);
     if (!conversationId || (!content && !fileUrl)) {
       return NextResponse.json({ error: 'Missing conversationId, content or file' }, { status: 400 });
     }
@@ -106,7 +111,7 @@ export async function POST(req: Request) {
     // Only the two people in a conversation can post in it.
     const conversation = await prisma.directConversation.findFirst({
       where: { id: String(conversationId), OR: [{ userOneId: auth.userId }, { userTwoId: auth.userId }] },
-      select: { id: true },
+      select: { id: true, userOneId: true, userTwoId: true },
     });
     if (!conversation) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
     if (typeof content === 'string' && content.length > 4000) {
@@ -114,7 +119,14 @@ export async function POST(req: Request) {
     }
     const safeFile = typeof fileUrl === 'string' && (fileUrl.startsWith('/api/files/') || fileUrl.startsWith('data:image/')) ? fileUrl : null;
 
-    const message = await prisma.directMessage.create({
+    const send = beginSend(onceKey);
+    if ('prior' in send) {
+      const prior = await send.prior;
+      return prior ? NextResponse.json(prior) : NextResponse.json({ error: 'Message not sent. Try again.' }, { status: 409 });
+    }
+    let message;
+    try {
+    message = await prisma.directMessage.create({
       data: {
         conversationId: conversation.id,
         senderId: auth.userId,
@@ -125,7 +137,14 @@ export async function POST(req: Request) {
         sender: { select: userSelect },
       },
     });
+    } catch (e) {
+      send.finish(null);
+      throw e;
+    }
+    send.finish(message);
 
+    // Both people get it live, on every device they have open.
+    for (const uid of new Set([conversation.userOneId, conversation.userTwoId])) emitToUser(uid, 'new-dm', { conversationId: conversation.id, message });
     return NextResponse.json(message);
   } catch (error) {
     console.error('Send DM error:', error);

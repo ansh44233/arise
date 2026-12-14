@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { getChannelAccess, summarizeReactions } from '@/lib/channelAccess';
+import { emitToChannel } from '@/lib/realtime';
 
 /** Toggle your reaction `emoji` on a message. Returns the message's reactions after the change. */
 export async function POST(req: Request, { params }: { params: Promise<{ messageId: string }> }) {
@@ -25,5 +26,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ message
   else await prisma.messageReaction.create({ data: { messageId, userId: auth.userId, emoji } });
 
   const rows = await prisma.messageReaction.findMany({ where: { messageId }, orderBy: { createdAt: 'asc' }, select: { emoji: true, userId: true } });
-  return NextResponse.json({ messageId, channelId: msg.channelId, reactions: summarizeReactions(rows) });
+  const reactions = summarizeReactions(rows);
+  emitToChannel(msg.channelId, 'channel-event', { channelId: msg.channelId, type: 'reactions-updated', payload: { messageId, reactions } });
+  return NextResponse.json({ messageId, channelId: msg.channelId, reactions });
 }

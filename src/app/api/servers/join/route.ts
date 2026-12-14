@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { setRealmRooms } from '@/lib/realtime';
 import prisma from '@/lib/prisma';
+import { inviteCodeFrom } from '@/lib/invite';
 import { getAuthenticatedUser } from '@/lib/auth';
 
 export async function POST(req: Request) {
@@ -15,7 +17,8 @@ export async function POST(req: Request) {
     }
 
     // Clean up code if full URL was pasted
-    const cleanCode = inviteCode.trim().split('/invite/').pop()?.trim() || inviteCode.trim();
+    const cleanCode = typeof inviteCode === 'string' ? (inviteCodeFrom(inviteCode) || inviteCode.trim()) : '';
+    if (!cleanCode) return NextResponse.json({ error: 'Invite code is required' }, { status: 400 });
 
     // Find server by inviteCode or by ID
     const server = await prisma.server.findFirst({
@@ -46,6 +49,7 @@ export async function POST(req: Request) {
     } catch {
       /* Already a member */
     }
+    setRealmRooms(auth.userId, server.channels.map(c => c.id), true);
 
     return NextResponse.json(server);
   } catch (error) {

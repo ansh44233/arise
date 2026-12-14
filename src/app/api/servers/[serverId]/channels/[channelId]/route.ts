@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { cleanChannelName, getServerAccess } from '@/lib/serverAccess';
 import { cleanSlowmode, cleanTopic } from '@/lib/chatRules';
+import { emitToChannel } from '@/lib/realtime';
 
 type Ctx = { params: Promise<{ serverId: string; channelId: string }> };
 
@@ -44,6 +45,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     }
     if (!Object.keys(data).length) return NextResponse.json({ error: 'Nothing to change.' }, { status: 400 });
     const channel = await prisma.channel.update({ where: { id: r.channel.id }, data });
+    emitToChannel(channel.id, 'channel-event', { channelId: channel.id, type: 'channel-updated', payload: { id: channel.id, name: channel.name, type: channel.type, topic: channel.topic, slowmodeSec: channel.slowmodeSec } });
     return NextResponse.json(channel);
   } catch (error) {
     console.error('Update channel error:', error);

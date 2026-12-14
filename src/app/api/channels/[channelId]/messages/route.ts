@@ -1,3 +1,4 @@
+import { beginSend, cleanNonce, priorSend } from '@/lib/sendOnce';
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
@@ -6,6 +7,7 @@ import { levelFromXp, messageXp } from '@/lib/progression';
 import { shardsForLevels } from '@/lib/shop';
 import { getChannelAccess, summarizeReactions } from '@/lib/channelAccess';
 import { shortWait, slowmodeWait } from '@/lib/chatRules';
+import { emitToChannel } from '@/lib/realtime';
 
 const MAX_LEN = 4000;
 
@@ -87,7 +89,11 @@ export async function POST(
       return NextResponse.json({ error: `You are timed out in this realm for ${shortWait(left)} more.` }, { status: 403 });
     }
 
-    const { content, fileUrl, replyToId, threadParentId } = await req.json();
+    const { content, fileUrl, replyToId, threadParentId, nonce } = await req.json();
+    // Same nonce again (double press, retry after a lost answer): hand back the message already saved.
+    const onceKey = cleanNonce(nonce) ? `${auth.userId}:${nonce}` : null;
+    const earlier = await priorSend(onceKey);
+    if (earlier) return NextResponse.json(earlier);
 
     // Slow mode: members wait between messages; moderators are exempt.
     if (!access.canManageMessages) {
@@ -126,7 +132,14 @@ export async function POST(
       return NextResponse.json({ error: `Messages are limited to ${MAX_LEN} characters` }, { status: 400 });
     }
 
-    const message = await prisma.message.create({
+    const send = beginSend(onceKey);
+    if ('prior' in send) {
+      const prior = await send.prior;
+      return prior ? NextResponse.json(prior) : NextResponse.json({ error: 'Message not sent. Try again.' }, { status: 409 });
+    }
+    let message;
+    try {
+    message = await prisma.message.create({
       data: {
         content: content || '📎',
         fileUrl: typeof fileUrl === 'string' && (fileUrl.startsWith('/api/files/') || fileUrl.startsWith('data:image/')) ? fileUrl : null,
@@ -137,6 +150,10 @@ export async function POST(
       },
       include: messageInclude,
     });
+    } catch (e) {
+      send.finish(null);
+      throw e;
+    }
 
     // Award chat XP. Failure here must never block the message itself.
     try {
@@ -156,7 +173,10 @@ export async function POST(
       console.error('XP award skipped:', e);
     }
 
-    return NextResponse.json(shape(message));
+    const out = shape(message);
+    send.finish(out);
+    emitToChannel(channelId, 'new-message', out);
+    return NextResponse.json(out);
   } catch (error) {
     console.error('Create message error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
